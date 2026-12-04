@@ -168,6 +168,19 @@ public class IntegrationPageTests
         Assert.Contains("Azure DevOps did not accept the personal access token", ado);
     }
 
+    [Fact]
+    public async Task Tokens_are_encrypted_under_a_fixed_app_name_so_any_copy_of_the_app_can_read_them()
+    {
+        // The published copy runs from a different folder than the repository; tied to the folder, it could not read saved tokens.
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string name = await factory.WithServicesAsync(services => Task.FromResult(
+            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.DataProtection.DataProtectionOptions>>().Value.ApplicationDiscriminator ?? string.Empty));
+
+        Assert.Equal(CredentialStore.ApplicationName, name);
+    }
+
     // ---- Local endpoint for the Slack skill ----
 
     [Fact]

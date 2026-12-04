@@ -1,0 +1,44 @@
+{
+  "name": "Task Organizer",
+  "short_name": "Tasks",
+  "description": "Personal task and time organizer, running on this machine.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Backlog",
+      "url": "/Backlog"
+    },
+    {
+      "name": "Suggest tasks",
+      "url": "/Suggest"
+    },
+    {
+      "name": "Time",
+      "url": "/Time"
+    }
+  ]
+}

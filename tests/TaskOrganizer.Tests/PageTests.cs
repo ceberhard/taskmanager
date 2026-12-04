@@ -625,4 +625,70 @@ public class PageTests
         Assert.Contains("Weekly total</th><td class=\"text-end\">9 h", html);
         Assert.Contains("Sick 8 h", html);
     }
+
+    [Fact]
+    public async Task Every_page_links_an_installable_app_manifest_whose_icons_exist_at_their_stated_sizes()
+    {
+        // Installing the app as its own window needs a valid manifest and real icons; a missing icon silently blocks the install.
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+
+        string page = await client.GetStringAsync("/Backlog");
+        System.Text.RegularExpressions.Match link = System.Text.RegularExpressions.Regex.Match(page, "<link rel=\"manifest\" href=\"([^\"]+)\"");
+        Assert.True(link.Success, "The page does not link a manifest.");
+        HttpResponseMessage manifestResponse = await client.GetAsync(WebUtility.HtmlDecode(link.Groups[1].Value));
+        using System.Text.Json.JsonDocument manifest = System.Text.Json.JsonDocument.Parse(await manifestResponse.Content.ReadAsStringAsync());
+        System.Text.Json.JsonElement root = manifest.RootElement;
+
+        Assert.Equal(HttpStatusCode.OK, manifestResponse.StatusCode);
+        Assert.Equal("standalone", root.GetProperty("display").GetString());
+        Assert.Equal("/", root.GetProperty("start_url").GetString());
+        Assert.Equal("Task Organizer", root.GetProperty("name").GetString());
+        List<System.Text.Json.JsonElement> icons = root.GetProperty("icons").EnumerateArray().ToList();
+        Assert.Contains(icons, icon => icon.GetProperty("sizes").GetString() == "192x192");
+        Assert.Contains(icons, icon => icon.GetProperty("sizes").GetString() == "512x512");
+        foreach (System.Text.Json.JsonElement icon in icons)
+        {
+            byte[] png = await client.GetByteArrayAsync(icon.GetProperty("src").GetString());
+            int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4));
+            int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4));
+            Assert.Equal(icon.GetProperty("sizes").GetString(), $"{width}x{height}");
+            Assert.Equal(0x89, png[0]);
+        }
+    }
+
+    [Fact]
+    public void The_default_database_lives_in_the_data_folder_outside_the_repository()
+    {
+        // A published copy and a copy run from the repository must find the same single database.
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        Assert.Equal(Path.Combine(localAppData, "TaskOrganizer", "taskorganizer.db"), TaskOrganizer.Web.AppPaths.DefaultDatabasePath);
+    }
+
+    [Fact]
+    public async Task A_background_form_post_gets_the_redirect_as_data_so_the_window_can_load_it_as_a_normal_page()
+    {
+        // In the installed app, Edge mishandles a form post that answers with a redirect, so buttons post in the
+        // background and then load the result as an ordinary page. A plain post must still redirect as before.
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        string html = await client.GetStringAsync("/");
+        string token = WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(html, "name=\"__RequestVerificationToken\" type=\"hidden\" value=\"([^\"]+)\"").Groups[1].Value);
+
+        HttpRequestMessage background = new(HttpMethod.Post, "/Actions?handler=Interrupt")
+        {
+            Content = new FormUrlEncodedContent(new[] { Field("returnUrl", "/Backlog"), Field("__RequestVerificationToken", token) })
+        };
+        background.Headers.Add("X-Fetch-Submit", "1");
+        HttpResponseMessage backgroundResponse = await client.SendAsync(background);
+        HttpResponseMessage plainResponse = await client.PostAsync("/Actions?handler=Interrupt",
+            new FormUrlEncodedContent(new[] { Field("returnUrl", "/Backlog"), Field("__RequestVerificationToken", token) }));
+
+        Assert.Equal(HttpStatusCode.NoContent, backgroundResponse.StatusCode);
+        Assert.Equal("/Backlog", backgroundResponse.Headers.GetValues("X-Redirect-To").Single());
+        Assert.Null(backgroundResponse.Headers.Location);
+        Assert.Equal(HttpStatusCode.Redirect, plainResponse.StatusCode);
+        Assert.Equal(2, await CountTasksAsync(factory));
+    }
 }

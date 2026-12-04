@@ -39,3 +39,51 @@ document.addEventListener('keydown', function (event) {
             .catch(function () { /* The app may be restarting; try again next time. */ });
     }, seconds * 1000);
 })();
+
+// Buttons post their form in the background, then the window loads the resulting page the ordinary way.
+// In Edge's installed-app window a navigating form post opens a new blank window; this avoids it everywhere.
+// The server answers a background post with "204 + X-Redirect-To" instead of a redirect (BackgroundSubmit.cs).
+(function () {
+    const busy = new WeakSet();
+
+    document.addEventListener('submit', function (event) {
+        const form = event.target;
+        const submitter = event.submitter;
+        const method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toLowerCase();
+        if (method !== 'post' || form.hasAttribute('data-native-submit') || !window.fetch) {
+            return;
+        }
+
+        event.preventDefault();
+        if (busy.has(form)) {
+            return; // A second click while the first is still on its way.
+        }
+        busy.add(form);
+
+        const action = submitter && submitter.hasAttribute('formaction') ? submitter.formAction : form.action;
+        fetch(action, {
+            method: 'POST',
+            body: new FormData(form, submitter),
+            credentials: 'same-origin',
+            headers: { 'X-Fetch-Submit': '1' }
+        }).then(function (response) {
+            const target = response.headers.get('X-Redirect-To');
+            if (target) {
+                window.location.assign(target);
+                return;
+            }
+            // The server answered with a page (for example a rejected edit shown again as typed): show it here.
+            return response.text().then(function (html) {
+                window.history.replaceState(null, '', response.url);
+                document.open();
+                document.write(html);
+                document.close();
+            });
+        }).catch(function () {
+            // Network trouble: fall back to an ordinary submit so the click is not lost.
+            busy.delete(form);
+            form.setAttribute('data-native-submit', '');
+            form.requestSubmit(submitter || undefined);
+        });
+    });
+})();

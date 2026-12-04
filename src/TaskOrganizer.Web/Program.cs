@@ -1,14 +1,16 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using TaskOrganizer.Web;
 using TaskOrganizer.Web.Data;
 using TaskOrganizer.Web.Integrations;
 using TaskOrganizer.Web.Services;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-// The database lives beside the app unless configured otherwise. It holds real work data
-// and is excluded from source control.
+// The database lives in the data folder outside the repository (AppPaths), unless a path is
+// given (tests and throwaway copies pass their own). It holds real work data.
 string databasePath = Path.GetFullPath(
-    builder.Configuration["Database:Path"] ?? "App_Data/taskorganizer.db",
+    builder.Configuration["Database:Path"] ?? AppPaths.DefaultDatabasePath,
     builder.Environment.ContentRootPath);
 Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
 
@@ -28,6 +30,10 @@ builder.Services.AddScoped<ExternalTaskService>();
 
 // Integrations. Tokens live in the credential folder outside the repository, never in the database.
 builder.Services.Configure<CredentialOptions>(builder.Configuration.GetSection(CredentialOptions.SectionName));
+
+// Tokens are encrypted for this app by name. Without a fixed name the app's folder is used instead, so a copy
+// run from anywhere else (the published copy, a test run) could not read tokens saved by another.
+builder.Services.AddDataProtection().SetApplicationName(CredentialStore.ApplicationName);
 builder.Services.AddSingleton<CredentialStore>();
 builder.Services.AddScoped<IntegrationSettingsService>();
 builder.Services.AddScoped<ReferenceImportService>();
@@ -63,6 +69,7 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error");
 }
 
+app.UseBackgroundSubmit();
 app.UseRouting();
 app.MapStaticAssets();
 app.MapRazorPages().WithStaticAssets();

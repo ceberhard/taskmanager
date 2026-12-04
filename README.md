@@ -4,18 +4,15 @@ A personal, single-user task organizer that runs on localhost. ASP.NET Core Razo
 
 ## Run
 
-From the repo root (in WSL use `dotnet.exe`; there is no Linux SDK on this machine):
+The app runs in the background, started at every logon with no window, from a published copy in `%LOCALAPPDATA%\TaskOrganizer\app`, at http://localhost:5142.
+
+- **Set up or update it:** from Windows, `powershell -ExecutionPolicy Bypass -File tools\Publish-LocalApp.ps1` (from WSL: `powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w tools/Publish-LocalApp.ps1)"`). It stops the background copy, publishes the repository's current code, registers the "TaskOrganizer app" logon task and starts it. Run it again whenever new code should go live.
+- **Its own window:** open http://localhost:5142 in Edge and choose "Install Task Organizer" (the install icon in the address bar, or ... > Apps > Install this site as an app). Pin it to the taskbar; Win+&lt;its position&gt; then jumps straight to it.
+- **Your data** lives in `%LOCALAPPDATA%\TaskOrganizer`: the database `taskorganizer.db`, its `backups` (taken automatically before every schema change), the encrypted tokens, the local key and the Slack log. Publishing never touches it.
+- **`dotnet run`** from the repository uses the same database. It cannot start while the background copy holds port 5142; to try changes, run it on another port against a scratch database:
 
 ```
-dotnet.exe run --project src/TaskOrganizer.Web
-```
-
-Then open http://localhost:5142. The database is created on first run at `src/TaskOrganizer.Web/App_Data/taskorganizer.db` and upgraded by migrations on every start.
-
-To try things out without touching real data, point the app at a scratch database:
-
-```
-dotnet.exe run --project src/TaskOrganizer.Web -- --Database:Path=../../tmp-verify/scratch.db
+dotnet.exe run --project src/TaskOrganizer.Web -- --urls=http://localhost:5199 --Database:Path=C:\Temp\scratch.db
 ```
 
 ## Build and test
@@ -81,7 +78,7 @@ All three only read from the outside service; nothing is ever changed in Jira, A
 
 ## Changing the schema
 
-Never delete the database to get a change through. Add a migration (command below). On start, if a migration is pending, the app first copies the database to `App_Data/backups/` and keeps the newest 10 copies.
+Never delete the database to get a change through. Add a migration (command below). On start, if a migration is pending, the app first copies the database to the `backups` folder beside it and keeps the newest 10 copies.
 
 ```
 dotnet.exe dotnet-ef migrations add <Name> --project src/TaskOrganizer.Web -o Data/Migrations

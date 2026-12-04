@@ -151,6 +151,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await page.GotoAsync("/Backlog");
 
         await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
+        await Expect(session.TaskRow("Write the report")).ToContainTextAsync("planned today");
         await page.GotoAsync("/");
         await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (1)" })).ToBeVisibleAsync();
         await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Done", Exact = true }).ClickAsync();
@@ -569,6 +570,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         ILocator timeHeading = page.Locator("#today-time").GetByRole(AriaRole.Heading);
         await page.GotoAsync("/");
         await page.Locator("#today-time").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Start" }).ClickAsync();
+        await Expect(page.Locator("#today-time").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Stop (running since 10:00)" })).ToBeVisibleAsync();
         await Expect(timeHeading).ToHaveTextAsync("Time today: 0 h");
         await page.Locator("#quick-title").FillAsync("Half-typed task");
 
@@ -577,5 +579,68 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await Expect(timeHeading).ToHaveTextAsync("Time today: 1.5 h", new LocatorAssertionsToHaveTextOptions { Timeout = 10000 });
         await Expect(page.Locator("#capture-bar [data-live-time='today']")).ToHaveTextAsync("1.5 h");
         await Expect(page.Locator("#quick-title")).ToHaveValueAsync("Half-typed task");
+    }
+
+    [Fact]
+    public async Task Edge_considers_the_app_installable_as_its_own_window()
+    {
+        // The whole point of the manifest: Edge must offer "Install", or the app stays lost among browser tabs.
+        // Test browsers are private windows, where Edge never offers Install, so this uses a normal profile.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        await session.Page.GotoAsync("/");
+        Uri appAddress = new(session.Page.Url);
+        string profile = Path.Combine(Path.GetTempPath(), "taskorganizer-edge-profile-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using IBrowserContext normalProfile = await _browser.Playwright.Chromium.LaunchPersistentContextAsync(profile, _browser.PersistentOptions);
+            IPage page = normalProfile.Pages.Count > 0 ? normalProfile.Pages[0] : await normalProfile.NewPageAsync();
+            await page.GotoAsync(appAddress.ToString());
+
+            ICDPSession devTools = await normalProfile.NewCDPSessionAsync(page);
+            System.Text.Json.JsonElement? answer = await devTools.SendAsync("Page.getInstallabilityErrors");
+
+            List<string> errors = answer!.Value.GetProperty("installabilityErrors").EnumerateArray()
+                .Select(error => error.GetProperty("errorId").GetString() ?? string.Empty)
+                .ToList();
+            Assert.True(errors.Count == 0, "Edge reports the app is not installable: " + string.Join(", ", errors));
+        }
+        finally
+        {
+            if (Directory.Exists(profile))
+            {
+                Directory.Delete(profile, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Buttons_never_navigate_the_window_with_a_post_so_the_installed_app_keeps_one_window()
+    {
+        // In the installed app, a navigating form post opened a new blank window; posts now go in the background
+        // and the window only ever loads pages with ordinary requests.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        IPage page = session.Page;
+        List<string> navigatingPosts = new();
+        page.Request += (_, request) =>
+        {
+            if (request.IsNavigationRequest && request.Method == "POST")
+            {
+                navigatingPosts.Add(request.Url);
+            }
+        };
+        await AddTaskAsync(session, "Write the report");
+        await page.GotoAsync("/Backlog");
+
+        await page.Locator("#quick-title").FillAsync("Typed in quick-add");
+        await page.Locator("#quick-title").PressAsync("Enter");
+        await Expect(session.Message).ToHaveTextAsync("Added: Typed in quick-add");
+        await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
+        await Expect(session.TaskRow("Write the report")).ToContainTextAsync("planned today");
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Interruption" }).ClickAsync();
+        await Expect(session.Message).ToContainTextAsync("Interruption at 10:00");
+
+        Assert.Empty(navigatingPosts);
+        Assert.EndsWith("/Backlog", page.Url);
+        Assert.Equal(3, (await SavedTasksAsync(session)).Count);
     }
 }

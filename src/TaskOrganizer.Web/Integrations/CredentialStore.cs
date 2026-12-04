@@ -21,6 +21,9 @@ public class CredentialOptions
 /// </summary>
 public class CredentialStore
 {
+    /// <summary>The fixed name tokens are encrypted under, wherever the app is run from.</summary>
+    public const string ApplicationName = "TaskOrganizer";
+
     public const string JiraApiToken = "JiraApiToken";
     public const string AzureDevOpsToken = "AzureDevOpsToken";
 
@@ -35,9 +38,7 @@ public class CredentialStore
     {
         _protector = protection.CreateProtector("TaskOrganizer.Credentials.v1");
         string? configured = options.Value.Folder;
-        Folder = string.IsNullOrWhiteSpace(configured)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TaskOrganizer")
-            : Path.GetFullPath(configured);
+        Folder = string.IsNullOrWhiteSpace(configured) ? AppPaths.DataFolder : Path.GetFullPath(configured);
     }
 
     public string Folder { get; }

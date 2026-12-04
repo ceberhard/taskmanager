@@ -21,14 +21,24 @@ public sealed class BrowserFixture : IAsyncLifetime
 
     public IBrowser Browser { get; private set; } = null!;
 
+    /// <summary>Same browser settings, for a test that needs a normal (non-private) profile of its own.</summary>
+    public BrowserTypeLaunchPersistentContextOptions PersistentOptions { get; private set; } = null!;
+
+    public IPlaywright Playwright => _playwright!;
+
     public async Task InitializeAsync()
     {
-        _playwright = await Playwright.CreateAsync();
+        _playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         Browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
         {
             Channel = Environment.GetEnvironmentVariable(ChannelVariable) ?? DefaultChannel,
             Headless = Environment.GetEnvironmentVariable(HeadedVariable) != "1"
         });
+        PersistentOptions = new BrowserTypeLaunchPersistentContextOptions
+        {
+            Channel = Environment.GetEnvironmentVariable(ChannelVariable) ?? DefaultChannel,
+            Headless = Environment.GetEnvironmentVariable(HeadedVariable) != "1"
+        };
     }
 
     public async Task DisposeAsync()
