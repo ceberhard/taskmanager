@@ -55,3 +55,4 @@ details.project-group > summary { cursor: pointer; }
 .kind-badge.kind-pto { background: #6d28d9; color: #fff; }
 .kind-badge.kind-holiday { background: #b45309; color: #fff; }
 .kind-badge.kind-sick { background: #b91c1c; color: #fff; }
+.entry-hours { min-width: 3.6rem; text-align: right; font-variant-numeric: tabular-nums; }

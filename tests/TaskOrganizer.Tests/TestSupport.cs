@@ -63,7 +63,7 @@ public sealed class TestHost : IDisposable
         CredentialFolder = Path.Combine(Path.GetTempPath(), "taskorganizer-credentials-" + Guid.NewGuid().ToString("N"));
         Credentials = new CredentialStore(new EphemeralDataProtectionProvider(), Options.Create(new CredentialOptions { Folder = CredentialFolder }));
         Integrations = new IntegrationSettingsService(Db, Settings, Credentials);
-        External = new ExternalTaskService(Db, Tasks);
+        External = new ExternalTaskService(Db, Tasks, Clock);
         References = new ReferenceImportService(External, Integrations, Settings, new JiraClient(new HttpClient(JiraServer)), new AzureDevOpsClient(new HttpClient(AzureDevOpsServer)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ReferenceImportService>.Instance);
     }
 

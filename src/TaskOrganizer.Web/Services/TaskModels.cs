@@ -56,8 +56,10 @@ public record BacklogView(IReadOnlyList<ProjectBacklog> Groups, PriorityCounts O
 /// <summary>
 /// Which slice of the backlog to show. An empty list means "no restriction" for that dimension.
 /// </summary>
-public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollection<TaskPriority> Priorities, IReadOnlyCollection<WorkTaskStatus>? Statuses = null)
+public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollection<TaskPriority> Priorities, IReadOnlyCollection<WorkTaskStatus>? Statuses = null, string? TitleContains = null)
 {
+    private string SearchText => (TitleContains ?? string.Empty).Trim();
+
     private IReadOnlyCollection<WorkTaskStatus> StatusList => Statuses ?? Array.Empty<WorkTaskStatus>();
 
     /// <summary>Stands in for "no project" in a project filter, since real ids start at 1.</summary>
@@ -65,7 +67,7 @@ public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollec
 
     public static readonly BacklogFilter None = new(Array.Empty<int>(), Array.Empty<TaskPriority>());
 
-    public bool IsActive => ProjectIds.Count > 0 || Priorities.Count > 0 || StatusList.Count > 0;
+    public bool IsActive => ProjectIds.Count > 0 || Priorities.Count > 0 || StatusList.Count > 0 || SearchText.Length > 0;
 
     public bool IncludesProject(int? projectId) => ProjectIds.Count == 0 || ProjectIds.Contains(projectId ?? UnfiledProjectId);
 
@@ -73,7 +75,8 @@ public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollec
     {
         return IncludesProject(task.ProjectId)
             && (Priorities.Count == 0 || Priorities.Contains(task.Priority))
-            && (StatusList.Count == 0 || StatusList.Contains(task.Status));
+            && (StatusList.Count == 0 || StatusList.Contains(task.Status))
+            && (SearchText.Length == 0 || task.Title.Contains(SearchText, StringComparison.OrdinalIgnoreCase));
     }
 }
 

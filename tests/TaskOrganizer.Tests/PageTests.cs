@@ -691,4 +691,70 @@ public class PageTests
         Assert.Equal(HttpStatusCode.Redirect, plainResponse.StatusCode);
         Assert.Equal(2, await CountTasksAsync(factory));
     }
+
+    [Fact]
+    public async Task Each_time_entry_shows_its_hours_and_the_latest_one_offers_re_open()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        string today = factory.Today.ToString("yyyy-MM-dd");
+        await PostFormAsync(client, "/", "/Actions?handler=TimeAdd", new[] { Field("date", today), Field("start", "06:00"), Field("end", "08:30"), Field("returnUrl", "/") });
+        await PostFormAsync(client, "/", "/Actions?handler=TimeAdd", new[] { Field("date", today), Field("start", "08:45"), Field("end", "09:30"), Field("kind", "Sick"), Field("returnUrl", "/") });
+
+        string html = await client.GetStringAsync("/");
+        int latestId = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().TimeEntries.Where(e => e.StartTime == new TimeOnly(8, 45)).Select(e => e.Id).SingleAsync());
+        HttpResponseMessage reopened = await PostFormAsync(client, "/", "/Actions?handler=TimeReopen", new[] { Field("id", latestId.ToString()), Field("returnUrl", "/") });
+
+        Assert.Contains(">2.5 h</span>", html);
+        Assert.Contains(">0.75 h</span>", html);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(html, "handler=TimeReopen"));
+        Assert.Equal("/", reopened.RequestMessage!.RequestUri!.AbsolutePath);
+        Assert.Contains("Stop (running since 08:45)", await reopened.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_due_follow_up_can_be_kept_on_hold_with_its_reason_and_a_new_check_back_day_in_one_step()
+    {
+        // Chasing often ends in "still waiting"; that should not mean retyping the reason or opening the edit panel.
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        WorkTask task = await AddTaskAsync(factory, "Chase the vendor quote");
+        await factory.WithServicesAsync(async services =>
+        {
+            await services.GetRequiredService<TaskService>().HoldAsync(task.Id, "AWAITING FEEDBACK FROM SAM", factory.Today);
+            return true;
+        });
+
+        string html = WebUtility.HtmlDecode(await client.GetStringAsync("/"));
+        HttpResponseMessage kept = await PostFormAsync(client, "/", "/Actions?handler=Hold", new[]
+        {
+            Field("id", task.Id.ToString()), Field("reason", "AWAITING FEEDBACK FROM SAM"), Field("checkBackOn", "2026-11-23"), Field("returnUrl", "/")
+        });
+        string after = await kept.Content.ReadAsStringAsync();
+
+        Assert.Contains("Still waiting?", html);
+        Assert.Contains("value=\"AWAITING FEEDBACK FROM SAM\"", html);
+        Assert.Contains("name=\"checkBackOn\" value=\"2026-11-23\"", html);
+        Assert.DoesNotContain("Still waiting?", after);
+        WorkTask saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.SingleAsync());
+        Assert.Equal((WorkTaskStatus.OnHold, new DateOnly(2026, 11, 23)), (saved.Status, saved.HoldCheckBackOn!.Value));
+        int holds = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().TaskStatusChanges.CountAsync(c => c.ToStatus == WorkTaskStatus.OnHold));
+        Assert.Equal(2, holds);
+    }
+
+    [Fact]
+    public async Task The_backlog_title_search_is_kept_in_the_address()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        await AddTaskAsync(factory, "ROC-4698: Iterable sync");
+        await AddTaskAsync(factory, "Clean up branches");
+
+        string html = await client.GetStringAsync("/Backlog?Title=iterable");
+
+        Assert.Contains("ROC-4698: Iterable sync", html);
+        Assert.DoesNotContain("Clean up branches", html);
+        Assert.Contains("name=\"Title\" value=\"iterable\"", html);
+        Assert.Contains("showing 1 of 2 open", html);
+    }
 }

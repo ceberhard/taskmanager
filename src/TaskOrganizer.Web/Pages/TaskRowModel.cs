@@ -13,6 +13,28 @@ public record TaskRowModel(WorkTask Task, IReadOnlyList<Project> Projects, DateO
 
     public bool IsFollowUpDue => Task.Status == WorkTaskStatus.OnHold && Task.HoldCheckBackOn <= Today;
 
+    /// <summary>Working days ahead that "keep on hold" suggests as the next check-back day.</summary>
+    public const int KeepOnHoldWorkingDays = 2;
+
+    /// <summary>The next check-back day offered when keeping a due follow-up on hold.</summary>
+    public DateOnly SuggestedCheckBack
+    {
+        get
+        {
+            DateOnly day = Today;
+            for (int added = 0; added < KeepOnHoldWorkingDays;)
+            {
+                day = day.AddDays(1);
+                if (day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
+                {
+                    added++;
+                }
+            }
+
+            return day;
+        }
+    }
+
     public bool IsPlannedToday => Task.PlannedFor == Today;
 
     public bool IsCarriedOver => Task.IsWorkable && Task.PlannedFor < Today;

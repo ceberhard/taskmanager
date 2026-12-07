@@ -9,10 +9,17 @@ namespace TaskOrganizer.Web.Services;
 /// ("jira:ROC-123", "ado-pr:26512", "slack:C123/1700000000.123"); Url links back to it.
 /// </summary>
 public record ExternalItem(string Key, string Title, string Url, TaskSource Source, int? ProjectId = null, DateOnly? DueDate = null,
-    TaskPriority Priority = TaskPriority.Medium, double? EstimateHours = null);
+    TaskPriority Priority = TaskPriority.Medium, double? EstimateHours = null)
+{
+    /// <summary>Plan the task for today: a new one as it is created, an existing one if it can still be worked on.</summary>
+    public bool PlanForToday { get; init; }
+}
 
-/// <summary>Created is false when the item was already a task; Task is then the existing one.</summary>
-public record ExternalAddResult(WorkTask Task, bool Created);
+/// <summary>
+/// Created is false when the item was already a task; Task is then the existing one.
+/// PlannedForToday is true when this call put an existing task into today.
+/// </summary>
+public record ExternalAddResult(WorkTask Task, bool Created, bool PlannedForToday = false);
 
 /// <summary>The one rule for turning outside items (Jira, pull requests, Slack) into tasks.</summary>
 public class ExternalTaskService
@@ -21,11 +28,13 @@ public class ExternalTaskService
 
     private readonly AppDbContext _db;
     private readonly TaskService _tasks;
+    private readonly LocalClock _clock;
 
-    public ExternalTaskService(AppDbContext db, TaskService tasks)
+    public ExternalTaskService(AppDbContext db, TaskService tasks, LocalClock clock)
     {
         _db = db;
         _tasks = tasks;
+        _clock = clock;
     }
 
     /// <summary>
@@ -53,7 +62,14 @@ public class ExternalTaskService
         WorkTask? existing = await FindByKeyAsync(key);
         if (existing is not null)
         {
-            return new ExternalAddResult(existing, Created: false);
+            // Asked for today: an existing task that can still be worked on joins today; one on hold, done for today or closed is left as it is.
+            bool planNow = item.PlanForToday && existing.IsWorkable && existing.PlannedFor != _clock.Today;
+            if (planNow)
+            {
+                await _tasks.PlanForTodayAsync(existing.Id);
+            }
+
+            return new ExternalAddResult(existing, Created: false, PlannedForToday: planNow);
         }
 
         string title = item.Title.Trim();
@@ -65,7 +81,7 @@ public class ExternalTaskService
         TaskDetails details = new(title, item.ProjectId, item.Priority, item.DueDate, item.EstimateHours);
         try
         {
-            WorkTask created = await _tasks.AddAsync(details, item.Source, planForToday: false, importKey: key, externalUrl: item.Url);
+            WorkTask created = await _tasks.AddAsync(details, item.Source, planForToday: item.PlanForToday, importKey: key, externalUrl: item.Url);
             return new ExternalAddResult(created, Created: true);
         }
         catch (DbUpdateException)

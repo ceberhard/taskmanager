@@ -57,12 +57,12 @@ public class ActionsModel : ActionPageModel
     }
 
     /// <summary>The "Jira key or PR number" box: each reference typed becomes a task, or says why not.</summary>
-    public async Task<IActionResult> OnPostFetchAsync(string? reference)
+    public async Task<IActionResult> OnPostFetchAsync(string? reference, bool planForToday)
     {
         List<ReferenceOutcome> outcomes = new();
         bool ran = await TryRunAsync(async () =>
         {
-            outcomes = await _references.ImportAsync(reference);
+            outcomes = await _references.ImportAsync(reference, planForToday);
             return null;
         });
 
@@ -70,8 +70,8 @@ public class ActionsModel : ActionPageModel
         {
             string summary = string.Join(" ", outcomes.Select(o => o.Message));
 
-            // Nothing added is shown as a problem, so it is not mistaken for success.
-            if (outcomes.Any(o => o.Created))
+            // Nothing added or changed is shown as a problem, so it is not mistaken for success.
+            if (outcomes.Any(o => o.Created || o.Changed))
             {
                 TempData["Flash"] = summary;
             }
@@ -178,6 +178,8 @@ public class ActionsModel : ActionPageModel
     }
 
     public Task<IActionResult> OnPostTimeDeleteAsync(int id) => RunAsync(() => _timeLog.DeleteEntryAsync(id));
+
+    public Task<IActionResult> OnPostTimeReopenAsync(int id) => RunAsync(() => _timeLog.ReopenEntryAsync(id));
 
     private Task<IActionResult> RunAsync(Func<Task> action)
     {

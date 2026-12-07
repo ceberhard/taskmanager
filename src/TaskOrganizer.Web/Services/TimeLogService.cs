@@ -5,7 +5,17 @@ using TaskOrganizer.Web.Domain;
 
 namespace TaskOrganizer.Web.Services;
 
-public record DayLog(DateOnly Date, IReadOnlyList<TimeEntry> Entries, double TotalHours);
+public record DayLog(DateOnly Date, IReadOnlyList<TimeEntry> Entries, double TotalHours)
+{
+    /// <summary>Each entry's hours as counted in the day's total, keyed by entry id; a running entry counts up to now.</summary>
+    public IReadOnlyDictionary<int, double> EntryHours { get; init; } = new Dictionary<int, double>();
+
+    /// <summary>
+    /// The entry that can be re-opened: today's most recently finished one, when nothing is running today.
+    /// Null on other days, or when an entry is already running.
+    /// </summary>
+    public TimeEntry? Reopenable { get; init; }
+}
 
 /// <summary>
 /// One Monday-to-Sunday week, with the same figures as the old spreadsheet's Overall tab.
@@ -95,6 +105,41 @@ public class TimeLogService
         return entry;
     }
 
+    /// <summary>
+    /// Re-opens today's most recently finished entry so it runs again from where it stopped: for
+    /// jumping straight back in. The time since it stopped counts as worked. Only that one entry can
+    /// be re-opened, and only while nothing else is running.
+    /// </summary>
+    public async Task<TimeEntry> ReopenEntryAsync(int id)
+    {
+        List<TimeEntry> today = await _db.TimeEntries.Where(e => e.Date == _clock.Today).ToListAsync();
+        TimeEntry? latest = LatestReopenable(today);
+        if (await _db.TimeEntries.AnyAsync(e => e.EndTime == null))
+        {
+            throw new DomainRuleException("An entry is already running. Stop it before re-opening another.");
+        }
+
+        if (latest is null || latest.Id != id)
+        {
+            throw new DomainRuleException("Only today's most recently finished entry can be re-opened.");
+        }
+
+        latest.EndTime = null;
+        await SaveEntryAsync(latest);
+        return latest;
+    }
+
+    /// <summary>The finished entry that ended last, unless one of these entries is still running.</summary>
+    private static TimeEntry? LatestReopenable(IReadOnlyCollection<TimeEntry> entries)
+    {
+        if (entries.Any(e => e.EndTime is null))
+        {
+            return null;
+        }
+
+        return entries.OrderByDescending(e => e.EndTime).ThenByDescending(e => e.Id).FirstOrDefault();
+    }
+
     /// <summary>Corrects an entry's times and, when one is given, its kind; without a kind it keeps the one it has.</summary>
     public async Task UpdateEntryAsync(int id, TimeOnly start, TimeOnly? end, TimeEntryKind? kind = null)
     {
@@ -140,7 +185,11 @@ public class TimeLogService
         {
             DateOnly date = weekStart.AddDays(offset);
             List<TimeEntry> dayEntries = entries.Where(e => e.Date == date).OrderBy(e => e.StartTime).ToList();
-            days.Add(new DayLog(date, dayEntries, dayEntries.Sum(DurationHours)));
+            days.Add(new DayLog(date, dayEntries, dayEntries.Sum(DurationHours))
+            {
+                EntryHours = dayEntries.ToDictionary(e => e.Id, DurationHours),
+                Reopenable = date == _clock.Today ? LatestReopenable(dayEntries) : null
+            });
         }
 
         double rolloverIn = await GetRolloverIntoAsync(weekStart, settings);

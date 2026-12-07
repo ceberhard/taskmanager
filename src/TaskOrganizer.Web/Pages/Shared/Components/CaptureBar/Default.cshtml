@@ -64,6 +64,7 @@
             <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
             <input name="reference" class="form-control form-control-sm fetch-input" required maxlength="2000" autocomplete="off"
                    placeholder="Jira key or PR number, e.g. ROC-4698 or 26512 (several allowed, or paste a link)" aria-label="Jira key or PR number" />
+            <label class="form-check-label small text-nowrap"><input type="checkbox" name="planForToday" value="true" class="form-check-input" /> today</label>
             <button type="submit" class="btn btn-sm btn-outline-primary">Add from Jira / PR</button>
         </form>
     </div>

@@ -8,9 +8,15 @@
         <span>to</span>
         <input type="time" name="end" value="@Display.TimeInput(entry.EndTime)" class="form-control form-control-sm time-input" aria-label="End" />
         <partial name="_TimeEntryKindSelect" model="entry.Kind" />
+        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "text-bg-light border" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
         @if (entry.Kind != TimeEntryKind.Work)
         {
             <span class="badge kind-badge @Display.KindCss(entry.Kind)">@Display.Kind(entry.Kind)</span>
+        }
+        @if (Model.Day.Reopenable?.Id == entry.Id)
+        {
+            <button type="submit" asp-page="/Actions" asp-page-handler="TimeReopen" class="btn btn-sm btn-outline-success" formnovalidate
+                    title="Carry on with this entry from where it stopped; the time since then counts">Re-open</button>
         }
         @if (entry.EndTime is null)
         {

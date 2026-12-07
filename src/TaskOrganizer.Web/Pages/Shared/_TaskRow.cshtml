@@ -120,6 +120,18 @@
             }
         </div>
     </form>
+    @if (Model.IsFollowUpDue)
+    {
+        @* Following up: keep waiting with the same reason (or an updated one) and a new check-back day, in one step. *@
+        <form method="post" asp-page="/Actions" asp-page-handler="Hold" class="keep-on-hold d-flex flex-wrap gap-2 align-items-center mt-1">
+            <input type="hidden" name="id" value="@task.Id" />
+            <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+            <span class="small fw-semibold">Still waiting?</span>
+            <input name="reason" value="@task.HoldReason" list="hold-reasons" class="form-control form-control-sm quick-title" required maxlength="200" aria-label="Hold reason, to keep or update" autocomplete="off" />
+            <input type="date" name="checkBackOn" value="@Display.DateInput(Model.SuggestedCheckBack)" class="form-control form-control-sm w-auto" required aria-label="Next check-back day" title="Next check-back day" />
+            <button type="submit" class="btn btn-sm btn-secondary">Keep on hold</button>
+        </form>
+    }
     @if (task.IsOpen)
     {
         <details class="task-more">

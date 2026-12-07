@@ -5,7 +5,11 @@ using TaskOrganizer.Web.Services;
 namespace TaskOrganizer.Web.Integrations;
 
 /// <summary>What happened to one typed reference. Failed means the service could not be used; not found or already a task is neither created nor failed.</summary>
-public record ReferenceOutcome(string Reference, string Message, bool Created, bool Failed = false);
+public record ReferenceOutcome(string Reference, string Message, bool Created, bool Failed = false)
+{
+    /// <summary>True when an existing task was changed, for example planned for today.</summary>
+    public bool Changed { get; init; }
+}
 
 /// <summary>
 /// Turns what was typed in the "Jira key or PR #" box into tasks. Jira keys (ROC-4698, or a
@@ -34,7 +38,8 @@ public partial class ReferenceImportService
         _azureDevOps = azureDevOps;
     }
 
-    public async Task<List<ReferenceOutcome>> ImportAsync(string? input)
+    /// <param name="planForToday">Put new tasks, and existing ones that can still be worked on, into today.</param>
+    public async Task<List<ReferenceOutcome>> ImportAsync(string? input, bool planForToday = false)
     {
         (List<string> jiraKeys, List<int> pullRequestIds) = Parse(input);
         if (jiraKeys.Count + pullRequestIds.Count == 0)
@@ -50,12 +55,12 @@ public partial class ReferenceImportService
         List<ReferenceOutcome> outcomes = new();
         if (jiraKeys.Count > 0)
         {
-            outcomes.AddRange(await ImportJiraAsync(jiraKeys));
+            outcomes.AddRange(await ImportJiraAsync(jiraKeys, planForToday));
         }
 
         if (pullRequestIds.Count > 0)
         {
-            outcomes.AddRange(await ImportPullRequestsAsync(pullRequestIds));
+            outcomes.AddRange(await ImportPullRequestsAsync(pullRequestIds, planForToday));
         }
 
         int added = outcomes.Count(o => o.Created);
@@ -100,7 +105,7 @@ public partial class ReferenceImportService
         }
     }
 
-    private async Task<List<ReferenceOutcome>> ImportJiraAsync(List<string> keys)
+    private async Task<List<ReferenceOutcome>> ImportJiraAsync(List<string> keys, bool planForToday)
     {
         List<ReferenceOutcome> outcomes = new();
         JiraConnection connection;
@@ -131,7 +136,7 @@ public partial class ReferenceImportService
                     issue.BrowseUrl,
                     TaskSource.Jira,
                     await _integrations.ProjectForJiraKeyAsync(issue.Key),
-                    issue.DueDate);
+                    issue.DueDate) { PlanForToday = planForToday };
                 outcomes.Add(Describe(issue.Key, await _external.AddOrGetAsync(item)));
             }
             catch (ExternalServiceException ex)
@@ -145,7 +150,7 @@ public partial class ReferenceImportService
         return outcomes;
     }
 
-    private async Task<List<ReferenceOutcome>> ImportPullRequestsAsync(List<int> ids)
+    private async Task<List<ReferenceOutcome>> ImportPullRequestsAsync(List<int> ids, bool planForToday)
     {
         List<ReferenceOutcome> outcomes = new();
         AzureDevOpsConnection connection;
@@ -179,7 +184,7 @@ public partial class ReferenceImportService
                     settings.PullRequestProjectId,
                     DueDate: null,
                     settings.PullRequestDefaultPriority,
-                    settings.PullRequestDefaultHours);
+                    settings.PullRequestDefaultHours) { PlanForToday = planForToday };
                 outcomes.Add(Describe($"PR {id}", await _external.AddOrGetAsync(item)));
             }
             catch (ExternalServiceException ex)
@@ -222,9 +227,17 @@ public partial class ReferenceImportService
 
     private static ReferenceOutcome Describe(string reference, ExternalAddResult result)
     {
-        return result.Created
-            ? new ReferenceOutcome(reference, $"Added: {result.Task.Title}", Created: true)
-            : new ReferenceOutcome(reference, $"{reference} is already a task ({TextFormat.Status(result.Task.Status)}): {result.Task.Title}", Created: false);
+        string today = result.Task.PlannedFor is not null && (result.Created || result.PlannedForToday) ? " (planned for today)" : string.Empty;
+        if (result.Created)
+        {
+            return new ReferenceOutcome(reference, $"Added{today}: {result.Task.Title}", Created: true);
+        }
+
+        string movedToToday = result.PlannedForToday ? ", now planned for today" : string.Empty;
+        return new ReferenceOutcome(reference, $"{reference} is already a task ({TextFormat.Status(result.Task.Status)}{movedToToday}): {result.Task.Title}", Created: false)
+        {
+            Changed = result.PlannedForToday
+        };
     }
 
     // A Jira key: letters (then letters or digits), a dash, digits. Matches inside links too.

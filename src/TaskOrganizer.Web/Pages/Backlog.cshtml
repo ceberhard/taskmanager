@@ -64,6 +64,10 @@
 </section>
 
 <form method="get" class="border rounded p-2 mb-3" id="backlog-filter">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+        <label class="small fw-semibold" for="title-search">Title contains</label>
+        <input type="search" id="title-search" name="Title" value="@Model.Title" class="form-control form-control-sm" style="max-width: 24rem" maxlength="200" autocomplete="off" placeholder="e.g. ROC-4698 or Iterable" />
+    </div>
     @if (Model.Edit)
     {
         <input type="hidden" name="Edit" value="true" />
@@ -131,6 +135,10 @@
         @foreach (WorkTaskStatus status in Model.Status)
         {
             <input type="hidden" name="Status" value="@status" />
+        }
+        @if (!string.IsNullOrWhiteSpace(Model.Title))
+        {
+            <input type="hidden" name="Title" value="@Model.Title" />
         }
         <div class="sticky-top bg-white border-bottom py-2 mb-2 d-flex gap-2 align-items-center">
             <button type="submit" class="btn btn-sm btn-primary">Save all changes</button>

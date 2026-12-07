@@ -16,7 +16,7 @@
 {
     <section class="mb-4" id="follow-ups">
         <h2 class="h5 text-danger">Follow up (@Model.Today.FollowUps.Count)</h2>
-        <p class="small text-muted mb-1">On hold, and the check-back day has arrived. Chase it, then Resume it, mark it Done, or set a new date under "Edit, hold, more".</p>
+        <p class="small text-muted mb-1">On hold, and the check-back day has arrived. Chase it, then Resume it, mark it Done, or keep it on hold with the same or an updated reason and a new check-back day.</p>
         <ul class="task-list">
             @foreach (WorkTask task in Model.Today.FollowUps)
             {
