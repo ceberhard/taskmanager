@@ -35,9 +35,10 @@ public record TaskRowModel(WorkTask Task, IReadOnlyList<Project> Projects, DateO
         }
     }
 
-    public bool IsPlannedToday => Task.PlannedFor == Today;
+    public bool IsPinnedNext => Task.Lane == TaskLane.OnDeck && Task.PinnedNextAtUtc is not null;
 
-    public bool IsCarriedOver => Task.IsWorkable && Task.PlannedFor < Today;
+    /// <summary>The lanes a workable task can be moved to from where it is, in flow order.</summary>
+    public IEnumerable<TaskLane> MoveTargets => Display.Lanes.Where(lane => lane != TaskLane.Inbox && lane != Task.Lane);
 
     public bool IsOverdue => Task.IsOpen && Task.DueDate < Today;
 }

@@ -11,9 +11,9 @@ public class DaySuggestionServiceTests
     private static readonly DateOnly Monday = new(2026, 11, 16);
     private static readonly SuggestionRequest NoFocus = new(Array.Empty<int>(), null);
 
-    private static Task<WorkTask> AddAsync(TestHost host, string title, TaskPriority priority = TaskPriority.Medium, double? hours = null, int? projectId = null, DateOnly? due = null, bool planForToday = false)
+    private static Task<WorkTask> AddAsync(TestHost host, string title, TaskPriority priority = TaskPriority.Medium, double? hours = null, int? projectId = null, DateOnly? due = null, bool inFocus = false, TaskLane lane = TaskLane.Backlog)
     {
-        return host.Tasks.AddAsync(new TaskDetails(title, projectId, priority, due, hours), planForToday: planForToday);
+        return host.Tasks.AddAsync(new TaskDetails(title, projectId, priority, due, hours), lane: inFocus ? TaskLane.Focus : lane);
     }
 
     private static IEnumerable<string> Titles(IEnumerable<SuggestedTask> tasks) => tasks.Select(s => s.Task.Title);
@@ -40,7 +40,7 @@ public class DaySuggestionServiceTests
     {
         // The proposal tops the day up; it must not double-book hours I have already committed.
         using TestHost host = new(Monday9am);
-        await AddAsync(host, "Already planned", hours: 5, planForToday: true);
+        await AddAsync(host, "Already planned", hours: 5, inFocus: true);
         for (int number = 1; number <= 5; number++)
         {
             await AddAsync(host, $"Candidate {number}", hours: 2);
@@ -110,7 +110,7 @@ public class DaySuggestionServiceTests
     public async Task No_extra_low_task_is_reserved_when_one_is_already_planned_for_today()
     {
         using TestHost host = new(Monday9am);
-        await AddAsync(host, "Idea already planned", TaskPriority.Low, 1, planForToday: true);
+        await AddAsync(host, "Idea already planned", TaskPriority.Low, 1, inFocus: true);
         await AddAsync(host, "Another idea", TaskPriority.Low, 1);
         for (int number = 1; number <= 12; number++)
         {
@@ -264,21 +264,41 @@ public class DaySuggestionServiceTests
     }
 
     [Fact]
-    public async Task Carried_over_and_in_progress_tasks_are_suggested_with_the_reason_shown()
+    public async Task Tasks_pinned_next_on_deck_are_suggested_first_with_the_reason_shown_and_work_in_progress_already_counts()
     {
+        // Pinning is how I say "this comes first"; started work is already in Focus, so it uses up the day rather than being offered again.
         using TestHost host = new(Monday9am);
-        WorkTask carried = await AddAsync(host, "Left from Monday", hours: 1, planForToday: true);
+        WorkTask pinned = await AddAsync(host, "Pinned next", hours: 1, lane: TaskLane.OnDeck);
+        await host.Tasks.PinNextAsync(pinned.Id);
         WorkTask started = await AddAsync(host, "Half done", hours: 1);
         await host.Tasks.StartAsync(started.Id);
         await AddAsync(host, "Fresh task", TaskPriority.VeryHigh, 1);
-        host.Time.SetLocal(Monday9am.AddDays(1));
 
         DayProposal proposal = await host.Suggestions.SuggestAsync(NoFocus);
 
-        SuggestedTask carriedOver = proposal.Suggested.Single(s => s.Task.Id == carried.Id);
-        Assert.Equal("carried over from Mon 16 Nov", carriedOver.Reason);
-        Assert.Equal("already in progress", proposal.Suggested.Single(s => s.Task.Id == started.Id).Reason);
-        Assert.True(proposal.Suggested.ToList().IndexOf(carriedOver) < proposal.Suggested.ToList().FindIndex(s => s.Task.Title == "Fresh task"));
+        SuggestedTask first = proposal.Suggested.Single(s => s.Task.Id == pinned.Id);
+        Assert.Equal("pinned next on deck", first.Reason);
+        Assert.True(first.IsMustInclude);
+        Assert.DoesNotContain(proposal.Suggested, s => s.Task.Id == started.Id);
+        Assert.Equal(1, proposal.AlreadyPlannedHours);
+        Assert.True(proposal.Suggested.ToList().IndexOf(first) < proposal.Suggested.ToList().FindIndex(s => s.Task.Title == "Fresh task"));
+    }
+
+    [Fact]
+    public async Task On_deck_work_is_suggested_before_backlog_work_of_the_same_priority_and_the_inbox_is_left_to_sort()
+    {
+        // On deck is my own "next up" list; the backlog only fills what it leaves, and unsorted arrivals are not proposed.
+        using TestHost host = new(Monday9am);
+        await AddAsync(host, "Older backlog task", TaskPriority.High, 1);
+        host.Time.Advance(TimeSpan.FromMinutes(5));
+        await AddAsync(host, "Newer on deck task", TaskPriority.High, 1, lane: TaskLane.OnDeck);
+        await AddAsync(host, "Unsorted arrival", TaskPriority.High, 1, lane: TaskLane.Inbox);
+
+        DayProposal proposal = await host.Suggestions.SuggestAsync(new SuggestionRequest(Array.Empty<int>(), 1));
+
+        Assert.Equal(new[] { "Newer on deck task" }, Titles(proposal.Suggested));
+        Assert.Equal("High priority, on deck", proposal.Suggested.Single().Reason);
+        Assert.DoesNotContain("Unsorted arrival", Titles(proposal.LeftOut));
     }
 
     [Fact]
@@ -342,8 +362,8 @@ public class DaySuggestionServiceTests
         await host.Suggestions.SuggestAsync(NoFocus);
 
         using AppDbContext fresh = host.NewContext();
-        Assert.All(await fresh.Tasks.ToListAsync(), task => Assert.Null(task.PlannedFor));
-        Assert.Equal(0, await fresh.TaskFieldChanges.CountAsync());
+        Assert.All(await fresh.Tasks.ToListAsync(), task => Assert.Equal(TaskLane.Backlog, task.Lane));
+        Assert.Equal(2, await fresh.TaskFieldChanges.CountAsync());
     }
 
     [Fact]
@@ -356,19 +376,19 @@ public class DaySuggestionServiceTests
     }
 
     [Fact]
-    public async Task Accepting_a_proposal_plans_every_task_in_one_save_with_history_for_each()
+    public async Task Accepting_a_proposal_moves_every_task_into_focus_in_one_save_with_history_for_each()
     {
         using TestHost host = new(Monday9am);
         WorkTask first = await AddAsync(host, "First");
         WorkTask second = await AddAsync(host, "Second");
-        WorkTask alreadyPlanned = await AddAsync(host, "Already planned", planForToday: true);
+        WorkTask alreadyPlanned = await AddAsync(host, "Already in focus", inFocus: true);
 
-        int planned = await host.Tasks.PlanManyForTodayAsync(new[] { first.Id, second.Id, alreadyPlanned.Id });
+        int planned = await host.Tasks.MoveManyToFocusAsync(new[] { first.Id, second.Id, alreadyPlanned.Id });
 
         Assert.Equal(2, planned);
         using AppDbContext fresh = host.NewContext();
-        Assert.All(await fresh.Tasks.ToListAsync(), task => Assert.Equal(Monday, task.PlannedFor));
-        Assert.Equal(3, await fresh.TaskFieldChanges.CountAsync(c => c.Field == TaskField.PlannedFor));
+        Assert.All(await fresh.Tasks.ToListAsync(), task => Assert.Equal(TaskLane.Focus, task.Lane));
+        Assert.Equal(2, await fresh.TaskFieldChanges.CountAsync(c => c.Field == TaskField.Lane && c.OldValue != null));
     }
 
     [Fact]
@@ -381,11 +401,11 @@ public class DaySuggestionServiceTests
         WorkTask closed = await AddAsync(host, "Finished meanwhile");
         await host.Tasks.CompleteAsync(closed.Id);
 
-        DomainRuleException error = await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.PlanManyForTodayAsync(new[] { open.Id, closed.Id }));
+        DomainRuleException error = await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.MoveManyToFocusAsync(new[] { open.Id, closed.Id }));
 
         Assert.Contains("Finished meanwhile", error.Message);
         using AppDbContext fresh = host.NewContext();
-        Assert.Null((await fresh.Tasks.SingleAsync(t => t.Id == open.Id)).PlannedFor);
+        Assert.Equal(TaskLane.Backlog, (await fresh.Tasks.SingleAsync(t => t.Id == open.Id)).Lane);
     }
 
     [Theory]
@@ -426,7 +446,7 @@ public class DaySuggestionServiceTests
         Assert.Equal(1, plan.TasksAcceptedFromSuggestion);
         Assert.Equal(1, plan.TasksSwappedIn);
         Assert.Equal(new int?[] { null, focus.Id }, plan.FocusProjects.Select(f => f.ProjectId).OrderBy(id => id));
-        Assert.Null((await fresh.Tasks.SingleAsync(t => t.Id == removed.Id)).PlannedFor);
+        Assert.Equal(TaskLane.Backlog, (await fresh.Tasks.SingleAsync(t => t.Id == removed.Id)).Lane);
     }
 
     [Fact]
@@ -447,7 +467,7 @@ public class DaySuggestionServiceTests
 
         using AppDbContext fresh = host.NewContext();
         Assert.Equal(0, await fresh.DayPlans.CountAsync());
-        Assert.Null((await fresh.Tasks.SingleAsync(t => t.Id == open.Id)).PlannedFor);
+        Assert.Equal(TaskLane.Backlog, (await fresh.Tasks.SingleAsync(t => t.Id == open.Id)).Lane);
     }
 
     [Fact]
@@ -527,11 +547,10 @@ public class DaySuggestionServiceTests
         // Everything pressing stays visible, because hiding it would hide how far behind I am;
         // the marks show where today's hours run out so I can decide what slips.
         using TestHost host = new(Monday9am);
-        WorkTask carried = await AddAsync(host, "Carried over", hours: 2, planForToday: true);
         host.Time.SetLocal(Monday9am.AddDays(1));
         DateOnly tuesday = Monday.AddDays(1);
-        WorkTask started = await AddAsync(host, "In progress", hours: 2);
-        await host.Tasks.StartAsync(started.Id);
+        WorkTask pinned = await AddAsync(host, "Pinned next", hours: 2, lane: TaskLane.OnDeck);
+        await host.Tasks.PinNextAsync(pinned.Id);
         await AddAsync(host, "Due today", hours: 2, due: tuesday);
         await AddAsync(host, "Overdue", hours: 2, due: tuesday.AddDays(-5));
         await AddAsync(host, "Critical", TaskPriority.Critical, 2);
@@ -539,12 +558,12 @@ public class DaySuggestionServiceTests
 
         DayProposal proposal = await host.Suggestions.SuggestAsync(new SuggestionRequest(Array.Empty<int>(), 5));
 
-        Assert.Equal(new[] { "Critical", "Overdue", "Due today", "In progress", "Carried over" }, Titles(proposal.MustInclude));
-        Assert.Equal(new[] { false, false, true, true, true }, proposal.MustInclude.Select(s => s.IsBeyondHours));
+        Assert.Equal(new[] { "Critical", "Overdue", "Due today", "Pinned next" }, Titles(proposal.MustInclude));
+        Assert.Equal(new[] { false, false, true, true }, proposal.MustInclude.Select(s => s.IsBeyondHours));
         Assert.Empty(proposal.Optional);
-        Assert.Equal(5, proposal.MustIncludeOverHours);
+        Assert.Equal(3, proposal.MustIncludeOverHours);
         Assert.True(proposal.IsOverAvailable);
-        Assert.Equal(carried.Id, proposal.MustInclude.Last().Task.Id);
+        Assert.Equal(pinned.Id, proposal.MustInclude.Last().Task.Id);
     }
 
     [Fact]

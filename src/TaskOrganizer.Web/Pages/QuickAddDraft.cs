@@ -9,7 +9,7 @@ namespace TaskOrganizer.Web.Pages;
 /// instead of making the person type them again. Values are kept as the raw text submitted,
 /// because a rejected value (a malformed date, say) may not parse.
 /// </summary>
-public record QuickAddDraft(string Error, string? Title, string? ProjectId, string? Priority, string? DueDate, string? EstimateHours, bool PlanForToday)
+public record QuickAddDraft(string Error, string? Title, string? ProjectId, string? Priority, string? DueDate, string? EstimateHours, bool ToFocus)
 {
     private const string TempDataKey = "QuickAddDraft";
 
@@ -22,7 +22,7 @@ public record QuickAddDraft(string Error, string? Title, string? ProjectId, stri
             form["priority"],
             form["dueDate"],
             form["estimateHours"],
-            string.Equals(form["planForToday"], "true", StringComparison.OrdinalIgnoreCase));
+            string.Equals(form["toFocus"], "true", StringComparison.OrdinalIgnoreCase));
         tempData[TempDataKey] = JsonSerializer.Serialize(draft);
     }
 

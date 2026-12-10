@@ -21,8 +21,17 @@ public class WorkTask
     public DateTime? CompletedAtUtc { get; set; }
     public DateTime? DroppedAtUtc { get; set; }
 
-    /// <summary>The day this task is planned for. Null means it sits in the backlog only.</summary>
+    /// <summary>
+    /// The day this task was planned for, under the old day-by-day planning. No longer set; kept
+    /// so the history of what was planned when survives. Lanes replaced it.
+    /// </summary>
     public DateOnly? PlannedFor { get; set; }
+
+    /// <summary>Where the task sits: Inbox, Focus, On deck or Backlog.</summary>
+    public TaskLane Lane { get; set; } = TaskLane.Backlog;
+
+    /// <summary>When the task was pinned to come first in On deck. Null when not pinned.</summary>
+    public DateTime? PinnedNextAtUtc { get; set; }
 
     /// <summary>Where the task came from outside the app (a Jira ticket, pull request or Slack message), as a web link.</summary>
     public string? ExternalUrl { get; set; }

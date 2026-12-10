@@ -66,6 +66,10 @@ public class BacklogModel : ActionPageModel
     [BindProperty(SupportsGet = true)]
     public List<WorkTaskStatus> Status { get; set; } = new();
 
+    /// <summary>Lanes to show (Inbox, Focus, On deck, Backlog). Empty shows every lane.</summary>
+    [BindProperty(SupportsGet = true)]
+    public List<TaskLane> Lane { get; set; } = new();
+
     /// <summary>Show only tasks whose title contains this text, case ignored. Empty shows every title.</summary>
     [BindProperty(SupportsGet = true)]
     public string? Title { get; set; }
@@ -124,7 +128,7 @@ public class BacklogModel : ActionPageModel
 
     private async Task LoadAsync()
     {
-        Backlog = await _tasks.GetBacklogAsync(new BacklogFilter(Project, Priority, Status, Title));
+        Backlog = await _tasks.GetBacklogAsync(new BacklogFilter(Project, Priority, Status, Title, Lane));
         RecentlyClosed = await _tasks.GetRecentlyClosedAsync(RecentlyClosedDays);
         Projects = await _projects.ListAsync();
     }
@@ -138,6 +142,7 @@ public class BacklogModel : ActionPageModel
         query.AddRange(Project.Select(id => KeyValuePair.Create(nameof(Project), id.ToString())));
         query.AddRange(Priority.Select(priority => KeyValuePair.Create(nameof(Priority), priority.ToString())));
         query.AddRange(Status.Select(status => KeyValuePair.Create(nameof(Status), status.ToString())));
+        query.AddRange(Lane.Select(lane => KeyValuePair.Create(nameof(Lane), lane.ToString())));
         if (!string.IsNullOrWhiteSpace(Title))
         {
             query.Add(KeyValuePair.Create(nameof(Title), Title.Trim()));

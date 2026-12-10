@@ -38,6 +38,25 @@ public enum TimeEntryKind
     Sick = 3
 }
 
+/// <summary>
+/// Where an open task sits in the flow of work. Every task has exactly one lane; it only matters
+/// while the task is open.
+/// </summary>
+public enum TaskLane
+{
+    /// <summary>Arrived and not yet sorted: new tasks, Slack, Jira and pull request captures.</summary>
+    Inbox = 0,
+
+    /// <summary>Being worked on now. The only lane where a task can be In progress. Kept small.</summary>
+    Focus = 1,
+
+    /// <summary>Next up. Up to three can be pinned to come first.</summary>
+    OnDeck = 2,
+
+    /// <summary>Everything else.</summary>
+    Backlog = 3
+}
+
 public enum TaskSource
 {
     Manual = 0,

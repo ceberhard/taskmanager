@@ -14,4 +14,15 @@ public static class TaskOrdering
             .ThenBy(t => t.CreatedAtUtc)
             .ToList();
     }
+
+    /// <summary>On deck: tasks pinned next first, in the order they were pinned, then the usual work order.</summary>
+    public static List<WorkTask> ForOnDeck(IEnumerable<WorkTask> tasks)
+    {
+        return tasks
+            .OrderBy(t => t.PinnedNextAtUtc ?? DateTime.MaxValue)
+            .ThenBy(t => t.Priority)
+            .ThenBy(t => t.DueDate ?? DateOnly.MaxValue)
+            .ThenBy(t => t.CreatedAtUtc)
+            .ToList();
+    }
 }

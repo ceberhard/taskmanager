@@ -51,13 +51,9 @@
                 {
                     <span> · <a href="@task.ExternalUrl" target="_blank" rel="noopener noreferrer" class="external-link">@Display.ExternalLinkLabel(task.Source)</a></span>
                 }
-                @if (task.IsWorkable && Model.IsPlannedToday)
+                @if (task.IsOpen)
                 {
-                    <span class="text-primary"> · planned today</span>
-                }
-                @if (Model.IsCarriedOver)
-                {
-                    <span class="text-danger"> · carried over from @task.PlannedFor!.Value.ToString("ddd d MMM")</span>
+                    <span class="lane-label lane-@task.Lane.ToString().ToLowerInvariant()"> · @Display.Lane(task.Lane)@(Model.IsPinnedNext ? ", next" : "")</span>
                 }
                 @if (task.Status == WorkTaskStatus.OnHold)
                 {
@@ -84,13 +80,20 @@
                 {
                     <button type="submit" asp-page="/Actions" asp-page-handler="Complete" class="btn btn-sm btn-success">Done</button>
                 }
-                @if (!Model.IsPlannedToday)
+                @foreach (TaskLane lane in Model.MoveTargets)
                 {
-                    <button type="submit" asp-page="/Actions" asp-page-handler="PlanToday" class="btn btn-sm btn-outline-primary">Today</button>
+                    <button type="submit" asp-page="/Actions" asp-page-handler="MoveTo" name="lane" value="@lane" class="btn btn-sm @(lane == TaskLane.Focus ? "btn-outline-primary" : "btn-outline-secondary")" title="Move to @Display.Lane(lane)">@Display.Lane(lane)</button>
                 }
-                @if (task.PlannedFor is not null)
+                @if (task.Lane == TaskLane.OnDeck)
                 {
-                    <button type="submit" asp-page="/Actions" asp-page-handler="ToBacklog" class="btn btn-sm btn-outline-secondary">Backlog</button>
+                    @if (Model.IsPinnedNext)
+                    {
+                        <button type="submit" asp-page="/Actions" asp-page-handler="Unpin" class="btn btn-sm btn-outline-secondary" title="Stop it coming first">Unpin</button>
+                    }
+                    else
+                    {
+                        <button type="submit" asp-page="/Actions" asp-page-handler="PinNext" class="btn btn-sm btn-outline-secondary" title="Put it first in On deck (up to 3)">Pin next</button>
+                    }
                 }
                 @if (task.Status == WorkTaskStatus.ToDo)
                 {
@@ -111,8 +114,9 @@
             else if (task.Status == WorkTaskStatus.DoneForToday)
             {
                 <button type="submit" asp-page="/Actions" asp-page-handler="Complete" class="btn btn-sm btn-success" title="Sign it off; it leaves the list">Done</button>
-                <button type="submit" asp-page="/Actions" asp-page-handler="ReopenForToday" class="btn btn-sm btn-outline-primary" title="Not finished; back into today's work">Re-open for today</button>
-                <button type="submit" asp-page="/Actions" asp-page-handler="ToBacklog" class="btn btn-sm btn-outline-secondary" title="More to do, but not today">Backlog</button>
+                <button type="submit" asp-page="/Actions" asp-page-handler="ReopenToFocus" class="btn btn-sm btn-outline-primary" title="Not finished; back into Focus">Back to Focus</button>
+                <button type="submit" asp-page="/Actions" asp-page-handler="MoveTo" name="lane" value="@TaskLane.OnDeck" class="btn btn-sm btn-outline-secondary" title="More to do, next up">On deck</button>
+                <button type="submit" asp-page="/Actions" asp-page-handler="ToBacklog" class="btn btn-sm btn-outline-secondary" title="More to do, but not soon">Backlog</button>
             }
             else
             {

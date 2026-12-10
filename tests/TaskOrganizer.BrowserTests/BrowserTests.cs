@@ -24,8 +24,11 @@ public class BrowserTests : IClassFixture<BrowserFixture>
     private static Task<WorkTask> AddTaskAsync(AppSession session, string title, TaskPriority priority = TaskPriority.Medium, int? projectId = null)
     {
         return session.App.WithServicesAsync(services =>
-            services.GetRequiredService<TaskService>().AddAsync(new TaskDetails(title, projectId, priority, null, null)));
+            services.GetRequiredService<TaskService>().AddAsync(new TaskDetails(title, projectId, priority, null, null), lane: TaskLane.Backlog));
     }
+
+    /// <summary>The focus section's heading, which also carries the Focus size badge.</summary>
+    private static ILocator FocusHeading(IPage page) => page.Locator("#focus h2");
 
     private static Task<Project> AddProjectAsync(AppSession session, string name)
     {
@@ -50,7 +53,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await page.Keyboard.TypeAsync("Order new cables");
         await page.Keyboard.PressAsync("Enter");
 
-        await Expect(session.Message).ToHaveTextAsync("Added: Order new cables");
+        await Expect(session.Message).ToHaveTextAsync("Added to the Inbox: Order new cables");
         await Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex("/Time$"));
         await page.GotoAsync("/Backlog");
         await Expect(session.TaskRow("Order new cables")).ToBeVisibleAsync();
@@ -93,7 +96,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
     }
 
     [Fact]
-    public async Task One_click_on_interruption_puts_a_timestamped_task_in_today()
+    public async Task One_click_on_interruption_puts_a_timestamped_task_in_the_inbox()
     {
         // An interruption is logged while it is happening; anything more than one click will be skipped.
         await using AppSession session = await AppSession.StartAsync(_browser.Browser);
@@ -105,7 +108,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         ILocator row = session.TaskRow("Interruption at 10:00");
         await Expect(row).ToBeVisibleAsync();
         await Expect(row).ToContainTextAsync("interruption");
-        await Expect(row).ToContainTextAsync("planned today");
+        await Expect(row.Locator(".lane-label")).ToContainTextAsync("Inbox");
     }
 
     [Fact]
@@ -143,21 +146,21 @@ public class BrowserTests : IClassFixture<BrowserFixture>
     }
 
     [Fact]
-    public async Task A_task_moves_from_the_backlog_into_today_and_then_to_done()
+    public async Task A_task_moves_from_the_backlog_into_focus_and_then_to_done()
     {
         await using AppSession session = await AppSession.StartAsync(_browser.Browser);
         IPage page = session.Page;
         await AddTaskAsync(session, "Write the report");
         await page.GotoAsync("/Backlog");
 
-        await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
-        await Expect(session.TaskRow("Write the report")).ToContainTextAsync("planned today");
+        await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync();
+        await Expect(session.TaskRow("Write the report").Locator(".lane-label")).ToContainTextAsync("Focus");
         await page.GotoAsync("/");
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (1)" })).ToBeVisibleAsync();
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (1)");
         await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Done", Exact = true }).ClickAsync();
 
         await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "Done today (1)" })).ToBeVisibleAsync();
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (0)" })).ToBeVisibleAsync();
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (0)");
         WorkTask saved = Assert.Single(await SavedTasksAsync(session));
         Assert.Equal(WorkTaskStatus.Completed, saved.Status);
     }
@@ -312,15 +315,15 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await others.Filter(new LocatorFilterOptions { HasText = "Other task 4" }).GetByRole(AriaRole.Checkbox).CheckAsync();
         await filter.FillAsync(string.Empty);
         await Expect(total).ToHaveTextAsync("5 h of 4 h (over by 1 h)");
-        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Plan these for today" }).First.ClickAsync();
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Move these into Focus" }).First.ClickAsync();
 
-        await Expect(session.Message).ToHaveTextAsync("5 tasks planned for today.");
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (5)" })).ToBeVisibleAsync();
-        await Expect(page.GetByText("Planned 5 h of 4 h available today")).ToBeVisibleAsync();
+        await Expect(session.Message).ToHaveTextAsync("5 tasks moved into Focus.");
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (5)");
+        await Expect(page.GetByText("Focus 5 h of 4 h available today")).ToBeVisibleAsync();
         await Expect(session.TaskRow("Other task 5")).ToBeVisibleAsync();
         await Expect(session.TaskRow("Focus task 1")).ToHaveCountAsync(0);
         List<WorkTask> saved = await SavedTasksAsync(session);
-        Assert.Equal(5, saved.Count(task => task.PlannedFor is not null));
+        Assert.Equal(5, saved.Count(task => task.Lane == TaskLane.Focus));
     }
 
     [Fact]
@@ -341,7 +344,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
                 TaskService tasks = services.GetRequiredService<TaskService>();
                 foreach (WorkTask task in await services.GetRequiredService<AppDbContext>().Tasks.ToListAsync())
                 {
-                    await tasks.PlanForTodayAsync(task.Id);
+                    await tasks.MoveToLaneAsync(task.Id, TaskLane.Focus);
                 }
 
                 return true;
@@ -408,7 +411,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
             WorkTask task = await AddTaskAsync(session, title);
             await session.App.WithServicesAsync(async services =>
             {
-                await services.GetRequiredService<TaskService>().PlanForTodayAsync(task.Id);
+                await services.GetRequiredService<TaskService>().MoveToLaneAsync(task.Id, TaskLane.Focus);
                 return true;
             });
         }
@@ -424,7 +427,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         ILocator doneForToday = page.Locator("#done-for-today li.task-row");
         await Expect(doneForToday).ToHaveCountAsync(3);
         await Expect(doneForToday.First).ToContainClassAsync("done-for-today");
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (0)" })).ToBeVisibleAsync();
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (0)");
         await Expect(page.Locator("#awaiting-review")).ToHaveCountAsync(0);
 
         session.App.Clock.Advance(TimeSpan.FromDays(1));
@@ -436,12 +439,12 @@ public class BrowserTests : IClassFixture<BrowserFixture>
 
         await review.Filter(new LocatorFilterOptions { HasText = "Really finished" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Done", Exact = true }).ClickAsync();
         await Expect(review).ToHaveCountAsync(2);
-        await review.Filter(new LocatorFilterOptions { HasText = "Not finished after all" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Re-open for today" }).ClickAsync();
+        await review.Filter(new LocatorFilterOptions { HasText = "Not finished after all" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Back to Focus" }).ClickAsync();
         await Expect(review).ToHaveCountAsync(1);
         await review.Filter(new LocatorFilterOptions { HasText = "Pick up later" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Backlog" }).ClickAsync();
 
         await Expect(page.Locator("#awaiting-review")).ToHaveCountAsync(0);
-        await Expect(page.GetByRole(AriaRole.Heading, new PageGetByRoleOptions { Name = "To do today (1)" })).ToBeVisibleAsync();
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (1)");
         await Expect(session.TaskRow("Not finished after all")).ToBeVisibleAsync();
         await Expect(session.TaskRow("Really finished")).ToHaveCountAsync(0);
         List<WorkTask> saved = await SavedTasksAsync(session);
@@ -449,7 +452,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         Assert.Equal(WorkTaskStatus.Completed, finished.Status);
         Assert.Equal(new DateTime(2026, 11, 19, 10, 0, 0, DateTimeKind.Utc), finished.CompletedAtUtc);
         Assert.Equal(new DateTime(2026, 11, 20, 10, 0, 0, DateTimeKind.Utc), finished.ConfirmedAtUtc);
-        Assert.Null(saved.Single(t => t.Title == "Pick up later").PlannedFor);
+        Assert.Equal(TaskLane.Backlog, saved.Single(t => t.Title == "Pick up later").Lane);
     }
 
     [Fact]
@@ -463,7 +466,7 @@ public class BrowserTests : IClassFixture<BrowserFixture>
             WorkTask task = await AddTaskAsync(session, $"Task {number}");
             await session.App.WithServicesAsync(async services =>
             {
-                await services.GetRequiredService<TaskService>().PlanForTodayAsync(task.Id);
+                await services.GetRequiredService<TaskService>().MoveToLaneAsync(task.Id, TaskLane.Focus);
                 return true;
             });
         }
@@ -637,9 +640,9 @@ public class BrowserTests : IClassFixture<BrowserFixture>
 
         await page.Locator("#quick-title").FillAsync("Typed in quick-add");
         await page.Locator("#quick-title").PressAsync("Enter");
-        await Expect(session.Message).ToHaveTextAsync("Added: Typed in quick-add");
-        await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
-        await Expect(session.TaskRow("Write the report")).ToContainTextAsync("planned today");
+        await Expect(session.Message).ToHaveTextAsync("Added to the Inbox: Typed in quick-add");
+        await session.TaskRow("Write the report").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync();
+        await Expect(session.TaskRow("Write the report").Locator(".lane-label")).ToContainTextAsync("Focus");
         await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Interruption" }).ClickAsync();
         await Expect(session.Message).ToContainTextAsync("Interruption at 10:00");
 
@@ -657,19 +660,57 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await AddTaskAsync(session, "First task");
         await AddTaskAsync(session, "Second task");
         await page.GotoAsync("/Backlog");
-        await page.RouteAsync("**/Actions?handler=PlanToday", async route =>
+        await page.RouteAsync("**/Actions?handler=MoveTo", async route =>
         {
             await Task.Delay(1500);
             await route.ContinueAsync();
         });
 
-        await session.TaskRow("First task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
+        await session.TaskRow("First task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync();
         await Expect(page.Locator("body.submitting")).ToHaveCountAsync(1);
-        await session.TaskRow("Second task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync(new LocatorClickOptions { Force = true });
-        await Expect(session.TaskRow("First task")).ToContainTextAsync("planned today", new LocatorAssertionsToContainTextOptions { Timeout = 10000 });
+        await session.TaskRow("Second task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync(new LocatorClickOptions { Force = true });
+        await Expect(session.TaskRow("First task").Locator(".lane-label")).ToContainTextAsync("Focus", new LocatorAssertionsToContainTextOptions { Timeout = 10000 });
 
         List<WorkTask> saved = await SavedTasksAsync(session);
-        Assert.NotNull(saved.Single(t => t.Title == "First task").PlannedFor);
-        Assert.Null(saved.Single(t => t.Title == "Second task").PlannedFor);
+        Assert.Equal(TaskLane.Focus, saved.Single(t => t.Title == "First task").Lane);
+        Assert.Equal(TaskLane.Backlog, saved.Single(t => t.Title == "Second task").Lane);
+    }
+
+    [Fact]
+    public async Task The_morning_sort_sends_each_inbox_task_somewhere_with_one_click_and_on_deck_stays_folded_with_its_count()
+    {
+        // The calmer morning: sort the Inbox, then pull what fits from On deck into Focus.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        IPage page = session.Page;
+        foreach (string title in new[] { "Do now", "Do next", "Some day" })
+        {
+            await session.App.WithServicesAsync(services =>
+                services.GetRequiredService<TaskService>().AddAsync(new TaskDetails(title, null, TaskPriority.Medium, null, null)));
+        }
+
+        await page.GotoAsync("/");
+        ILocator inbox = page.Locator("#inbox li.task-row");
+        await Expect(inbox).ToHaveCountAsync(3);
+        await inbox.Filter(new LocatorFilterOptions { HasText = "Do now" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync();
+        await Expect(inbox).ToHaveCountAsync(2);
+        await inbox.Filter(new LocatorFilterOptions { HasText = "Do next" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "On deck", Exact = true }).ClickAsync();
+        await Expect(inbox).ToHaveCountAsync(1);
+        await inbox.Filter(new LocatorFilterOptions { HasText = "Some day" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Backlog", Exact = true }).ClickAsync();
+
+        await Expect(page.Locator("#inbox")).ToHaveCountAsync(0);
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (1)");
+        await Expect(page.Locator("#focus-indicator")).ToHaveTextAsync("OK");
+        ILocator onDeck = page.Locator("#on-deck");
+        await Expect(onDeck.Locator("> summary")).ToHaveTextAsync("On deck (1)");
+        await Expect(onDeck.Locator("li.task-row")).ToBeHiddenAsync();
+        await onDeck.Locator("> summary").ClickAsync();
+        await onDeck.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Pin next" }).ClickAsync();
+        await Expect(page.Locator("#on-deck > summary")).ToHaveTextAsync("On deck (1) · 1 pinned next");
+        await page.Locator("#on-deck > summary").ClickAsync();
+        await page.Locator("#on-deck li.task-row").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Focus", Exact = true }).ClickAsync();
+
+        await Expect(FocusHeading(page)).ToContainTextAsync("Focus (2)");
+        List<WorkTask> saved = await SavedTasksAsync(session);
+        Assert.Equal(new[] { TaskLane.Focus, TaskLane.Focus, TaskLane.Backlog }, saved.OrderBy(t => t.Id).Select(t => t.Lane));
     }
 }

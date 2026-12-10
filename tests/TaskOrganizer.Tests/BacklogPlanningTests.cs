@@ -58,7 +58,7 @@ public class BacklogPlanningTests
         });
 
         using AppDbContext fresh = host.NewContext();
-        List<TaskFieldChange> history = await fresh.TaskFieldChanges.OrderBy(c => c.WorkTaskId).ToListAsync();
+        List<TaskFieldChange> history = await fresh.TaskFieldChanges.Where(c => c.Field != TaskField.Lane).OrderBy(c => c.WorkTaskId).ToListAsync();
         Assert.Equal(2, history.Count);
         Assert.Equal((resized.Id, TaskField.EstimateHours, "2", "8"), (history[0].WorkTaskId, history[0].Field, history[0].OldValue, history[0].NewValue));
         Assert.Equal((reprioritised.Id, TaskField.Priority, "Medium", "VeryHigh"), (history[1].WorkTaskId, history[1].Field, history[1].OldValue, history[1].NewValue));
@@ -82,7 +82,7 @@ public class BacklogPlanningTests
         Assert.Contains("Bad row", error.Message);
         using AppDbContext fresh = host.NewContext();
         Assert.Equal(TaskPriority.Medium, (await fresh.Tasks.SingleAsync(t => t.Id == good.Id)).Priority);
-        Assert.Equal(0, await fresh.TaskFieldChanges.CountAsync());
+        Assert.Equal(0, await fresh.TaskFieldChanges.CountAsync(c => c.Field != TaskField.Lane));
     }
 
     [Fact]

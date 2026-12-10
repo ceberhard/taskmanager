@@ -12,9 +12,9 @@ public class TaskStateTests
     private static readonly DateOnly Monday = new(2026, 11, 16);
     private static readonly SuggestionRequest NoFocus = new(Array.Empty<int>(), null);
 
-    private static Task<WorkTask> AddAsync(TestHost host, string title, TaskPriority priority = TaskPriority.Medium, double? hours = null, bool planForToday = false, int? projectId = null)
+    private static Task<WorkTask> AddAsync(TestHost host, string title, TaskPriority priority = TaskPriority.Medium, double? hours = null, bool inFocus = false, int? projectId = null)
     {
-        return host.Tasks.AddAsync(new TaskDetails(title, projectId, priority, null, hours), planForToday: planForToday);
+        return host.Tasks.AddAsync(new TaskDetails(title, projectId, priority, null, hours), lane: inFocus ? TaskLane.Focus : TaskLane.Backlog);
     }
 
     private static IEnumerable<string> Titles(IEnumerable<WorkTask> tasks) => tasks.Select(t => t.Title);
@@ -89,7 +89,7 @@ public class TaskStateTests
     }
 
     [Fact]
-    public async Task A_task_on_hold_cannot_be_started_or_planned_until_it_is_resumed()
+    public async Task A_task_on_hold_cannot_be_started_or_moved_into_focus_until_it_is_resumed()
     {
         // On hold means "not being worked on"; letting it be started would make the in-progress count lie.
         using TestHost host = new(Monday9am);
@@ -97,18 +97,18 @@ public class TaskStateTests
         await host.Tasks.HoldAsync(task.Id, "NEEDS TESTING", null);
 
         await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.StartAsync(task.Id));
-        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.PlanForTodayAsync(task.Id));
-        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.PlanManyForTodayAsync(new[] { task.Id }));
+        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.MoveToLaneAsync(task.Id, TaskLane.Focus));
+        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.MoveManyToFocusAsync(new[] { task.Id }));
         Assert.Equal(WorkTaskStatus.OnHold, task.Status);
     }
 
     [Fact]
-    public async Task A_task_on_hold_is_left_out_of_planned_hours_and_out_of_suggestions()
+    public async Task A_task_on_hold_is_left_out_of_focus_hours_and_out_of_suggestions()
     {
         // Parked work is not work I can do today, so it must not use up the day or be proposed.
         using TestHost host = new(Monday9am);
-        WorkTask parked = await AddAsync(host, "Parked", TaskPriority.Critical, 3, planForToday: true);
-        await AddAsync(host, "Active", hours: 2, planForToday: true);
+        WorkTask parked = await AddAsync(host, "Parked", TaskPriority.Critical, 3, inFocus: true);
+        await AddAsync(host, "Active", hours: 2, inFocus: true);
         WorkTask parkedInBacklog = await AddAsync(host, "Parked in backlog", TaskPriority.Critical, 1);
         await host.Tasks.HoldAsync(parked.Id, "NEEDS TESTING", null);
         await host.Tasks.HoldAsync(parkedInBacklog.Id, "COMMENTS POSTED", null);
@@ -116,8 +116,8 @@ public class TaskStateTests
         TodayView today = await host.Tasks.GetTodayAsync();
         DayProposal proposal = await host.Suggestions.SuggestAsync(NoFocus);
 
-        Assert.Equal(new[] { "Active" }, Titles(today.Planned));
-        Assert.Equal(2, today.PlannedHours);
+        Assert.Equal(new[] { "Active" }, Titles(today.Focus));
+        Assert.Equal(2, today.FocusHours);
         Assert.Equal(new[] { "Parked" }, Titles(today.OnHold));
         Assert.Empty(proposal.Suggested);
         Assert.Empty(proposal.LeftOut);
@@ -130,7 +130,7 @@ public class TaskStateTests
         // Parking a task is not the goal; getting it to Done is. The check-back day is what stops it being forgotten.
         using TestHost host = new(Monday9am);
         WorkTask dated = await AddAsync(host, "Chase the reviewer");
-        WorkTask undated = await AddAsync(host, "Parked with no date", planForToday: true);
+        WorkTask undated = await AddAsync(host, "Parked with no date", inFocus: true);
         await host.Tasks.HoldAsync(dated.Id, "AWAITING FEEDBACK", Monday.AddDays(2));
         await host.Tasks.HoldAsync(undated.Id, "NEEDS TESTING", null);
         TodayView monday = await host.Tasks.GetTodayAsync();
@@ -203,8 +203,8 @@ public class TaskStateTests
     {
         // The work has stopped but I have not signed it off; it must stay where I can see it.
         using TestHost host = new(Monday9am);
-        WorkTask task = await AddAsync(host, "Write the summary", hours: 2, planForToday: true);
-        await AddAsync(host, "Still to do", hours: 1, planForToday: true);
+        WorkTask task = await AddAsync(host, "Write the summary", hours: 2, inFocus: true);
+        await AddAsync(host, "Still to do", hours: 1, inFocus: true);
         host.Time.Advance(TimeSpan.FromHours(5));
 
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
@@ -216,8 +216,8 @@ public class TaskStateTests
         Assert.Equal(new[] { "Write the summary" }, Titles(today.DoneForToday));
         Assert.Empty(today.AwaitingReview);
         Assert.Empty(today.CompletedToday);
-        Assert.Equal(new[] { "Still to do" }, Titles(today.Planned));
-        Assert.Equal(1, today.PlannedHours);
+        Assert.Equal(new[] { "Still to do" }, Titles(today.Focus));
+        Assert.Equal(1, today.FocusHours);
     }
 
     [Fact]
@@ -225,7 +225,7 @@ public class TaskStateTests
     {
         // Nothing closes without me: an unreviewed task is still waiting a week later.
         using TestHost host = new(Monday9am);
-        WorkTask task = await AddAsync(host, "Write the summary", planForToday: true);
+        WorkTask task = await AddAsync(host, "Write the summary", inFocus: true);
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
 
         host.Time.SetLocal(Monday9am.AddDays(1));
@@ -235,7 +235,6 @@ public class TaskStateTests
 
         Assert.Equal(new[] { "Write the summary" }, Titles(tuesday.AwaitingReview));
         Assert.Empty(tuesday.DoneForToday);
-        Assert.Empty(tuesday.CarriedOver);
         Assert.Equal(new[] { "Write the summary" }, Titles(nextMonday.AwaitingReview));
         Assert.Equal(WorkTaskStatus.DoneForToday, task.Status);
     }
@@ -245,7 +244,7 @@ public class TaskStateTests
     {
         // The burndown must show the work finishing on Monday afternoon, not on Tuesday morning when I ticked it off.
         using TestHost host = new(Monday9am);
-        WorkTask task = await AddAsync(host, "Write the summary", planForToday: true);
+        WorkTask task = await AddAsync(host, "Write the summary", inFocus: true);
         host.Time.Advance(TimeSpan.FromHours(6));
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
         host.Time.SetLocal(Monday9am.AddDays(1));
@@ -273,28 +272,28 @@ public class TaskStateTests
     }
 
     [Fact]
-    public async Task Reopening_a_reviewed_task_for_today_puts_it_back_in_todays_work()
+    public async Task Reopening_a_reviewed_task_puts_it_back_in_focus()
     {
         using TestHost host = new(Monday9am);
-        WorkTask task = await AddAsync(host, "Not finished after all", planForToday: true);
+        WorkTask task = await AddAsync(host, "Not finished after all", inFocus: true);
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
         host.Time.SetLocal(Monday9am.AddDays(1));
 
-        await host.Tasks.ReopenForTodayAsync(task.Id);
+        await host.Tasks.ReopenToFocusAsync(task.Id);
         TodayView tuesday = await host.Tasks.GetTodayAsync();
 
         Assert.Equal(WorkTaskStatus.ToDo, task.Status);
         Assert.Null(task.DoneForTodayAtUtc);
-        Assert.Equal(Monday.AddDays(1), task.PlannedFor);
-        Assert.Equal(new[] { "Not finished after all" }, Titles(tuesday.Planned));
+        Assert.Equal(TaskLane.Focus, task.Lane);
+        Assert.Equal(new[] { "Not finished after all" }, Titles(tuesday.Focus));
         Assert.Empty(tuesday.AwaitingReview);
     }
 
     [Fact]
-    public async Task Sending_a_reviewed_task_to_the_backlog_makes_it_plain_open_work_with_no_planned_day()
+    public async Task Sending_a_reviewed_task_to_the_backlog_makes_it_plain_open_work_in_the_backlog_lane()
     {
         using TestHost host = new(Monday9am);
-        WorkTask task = await AddAsync(host, "Pick up later", planForToday: true);
+        WorkTask task = await AddAsync(host, "Pick up later", inFocus: true);
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
         host.Time.SetLocal(Monday9am.AddDays(1));
 
@@ -303,10 +302,9 @@ public class TaskStateTests
         BacklogView backlog = await host.Tasks.GetBacklogAsync();
 
         Assert.Equal(WorkTaskStatus.ToDo, task.Status);
-        Assert.Null(task.PlannedFor);
+        Assert.Equal(TaskLane.Backlog, task.Lane);
         Assert.Empty(tuesday.AwaitingReview);
-        Assert.Empty(tuesday.Planned);
-        Assert.Empty(tuesday.CarriedOver);
+        Assert.Empty(tuesday.Focus);
         Assert.Equal(1, backlog.ShownCount);
     }
 
@@ -317,7 +315,7 @@ public class TaskStateTests
         WorkTask task = await AddAsync(host, "Tracked");
         await host.Tasks.StartAsync(task.Id);
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
-        await host.Tasks.ReopenForTodayAsync(task.Id);
+        await host.Tasks.ReopenToFocusAsync(task.Id);
         await host.Tasks.MarkDoneForTodayAsync(task.Id);
         await host.Tasks.CompleteAsync(task.Id);
 
@@ -352,7 +350,7 @@ public class TaskStateTests
     {
         // The count is about how many things I have open at once, not about today's list.
         using TestHost host = new(Monday9am);
-        WorkTask plannedToday = await AddAsync(host, "Planned today", planForToday: true);
+        WorkTask plannedToday = await AddAsync(host, "Planned today", inFocus: true);
         WorkTask inBacklog = await AddAsync(host, "In the backlog");
         WorkTask parked = await AddAsync(host, "Started then parked");
         await AddAsync(host, "Not started");
@@ -373,8 +371,8 @@ public class TaskStateTests
     {
         // Delete is for tasks created by mistake: no trace should be left to distort later counts.
         using TestHost host = new(Monday9am);
-        WorkTask mistake = await AddAsync(host, "Created by mistake", hours: 1, planForToday: true);
-        WorkTask keeper = await AddAsync(host, "Real task", hours: 1, planForToday: true);
+        WorkTask mistake = await AddAsync(host, "Created by mistake", hours: 1, inFocus: true);
+        WorkTask keeper = await AddAsync(host, "Real task", hours: 1, inFocus: true);
         await host.Tasks.StartAsync(mistake.Id);
         await host.Tasks.UpdateDetailsAsync(mistake.Id, new TaskDetails("Created by mistake", null, TaskPriority.High, null, 2));
 

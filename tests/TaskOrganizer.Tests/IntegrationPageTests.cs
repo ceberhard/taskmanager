@@ -74,8 +74,8 @@ public class IntegrationPageTests
         Assert.Equal("Export the report for Sam", task.Title);
         Assert.Equal((project.Id, TaskPriority.Critical, 0.5), (task.ProjectId!.Value, task.Priority, task.EstimateHours!.Value));
         Assert.Equal(TaskSource.Interruption, task.Source);
-        Assert.Equal(factory.Today, task.PlannedFor);
-        Assert.Contains("Interruption logged and added to Today: Export the report for Sam", await response.Content.ReadAsStringAsync());
+        Assert.Equal(TaskLane.Inbox, task.Lane);
+        Assert.Contains("Interruption logged in the Inbox: Export the report for Sam", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -103,8 +103,8 @@ public class IntegrationPageTests
         HttpResponseMessage response = await PostFormAsync(client, "/Backlog", "/Actions?handler=Fetch", new[] { Field("reference", "ROC-4698 26512"), Field("returnUrl", "/Backlog") });
         string html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
 
-        Assert.Contains("Added: ROC-4698: Sync scheduled offers", html);
-        Assert.Contains("Added: PR 26512 - Sam - Add retry", html);
+        Assert.Contains("Added to the Inbox: ROC-4698: Sync scheduled offers", html);
+        Assert.Contains("Added to the Inbox: PR 26512 - Sam - Add retry", html);
         Assert.Contains("href=\"https://example.atlassian.net/browse/ROC-4698\"", html);
         Assert.Contains("open in Jira", html);
         Assert.Contains("open pull request", html);

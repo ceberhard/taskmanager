@@ -7,14 +7,14 @@ namespace TaskOrganizer.Web.Integrations;
 /// <summary>What happened to one typed reference. Failed means the service could not be used; not found or already a task is neither created nor failed.</summary>
 public record ReferenceOutcome(string Reference, string Message, bool Created, bool Failed = false)
 {
-    /// <summary>True when an existing task was changed, for example planned for today.</summary>
+    /// <summary>True when an existing task was changed, for example moved into Focus.</summary>
     public bool Changed { get; init; }
 }
 
 /// <summary>
 /// Turns what was typed in the "Jira key or PR #" box into tasks. Jira keys (ROC-4698, or a
-/// ticket link) and pull request numbers (26512, #26512, PR 26512, or a pull request link) can
-/// be mixed, several at a time. One reference that is not found is reported and the rest carry on;
+/// ticket link), pull request numbers (26512, #26512, PR 26512, or a pull request link) and Slack
+/// message links can be mixed, several at a time. New tasks land in the Inbox unless Focus is asked for. One reference that is not found is reported and the rest carry on;
 /// a service that cannot be used at all stops that service's references with the reason.
 /// </summary>
 public partial class ReferenceImportService
@@ -38,16 +38,18 @@ public partial class ReferenceImportService
         _azureDevOps = azureDevOps;
     }
 
-    /// <param name="planForToday">Put new tasks, and existing ones that can still be worked on, into today.</param>
-    public async Task<List<ReferenceOutcome>> ImportAsync(string? input, bool planForToday = false)
+    /// <param name="toFocus">Put new tasks, and existing ones that can still be worked on, into Focus.</param>
+    public async Task<List<ReferenceOutcome>> ImportAsync(string? input, bool toFocus = false)
     {
-        (List<string> jiraKeys, List<int> pullRequestIds) = Parse(input);
-        if (jiraKeys.Count + pullRequestIds.Count == 0)
+        List<SlackLink> slackLinks = SlackLink.FindAll(input);
+        (List<string> jiraKeys, List<int> pullRequestIds) = Parse(SlackLink.Remove(input));
+        int count = slackLinks.Count + jiraKeys.Count + pullRequestIds.Count;
+        if (count == 0)
         {
-            throw new DomainRuleException("Type a Jira key such as ROC-4698, or a pull request number such as 26512.");
+            throw new DomainRuleException("Type a Jira key such as ROC-4698, a pull request number such as 26512, or paste a Slack message link.");
         }
 
-        if (jiraKeys.Count + pullRequestIds.Count > MaxReferencesPerRequest)
+        if (count > MaxReferencesPerRequest)
         {
             throw new DomainRuleException($"Add at most {MaxReferencesPerRequest} at a time.");
         }
@@ -55,12 +57,19 @@ public partial class ReferenceImportService
         List<ReferenceOutcome> outcomes = new();
         if (jiraKeys.Count > 0)
         {
-            outcomes.AddRange(await ImportJiraAsync(jiraKeys, planForToday));
+            outcomes.AddRange(await ImportJiraAsync(jiraKeys, toFocus));
         }
 
         if (pullRequestIds.Count > 0)
         {
-            outcomes.AddRange(await ImportPullRequestsAsync(pullRequestIds, planForToday));
+            outcomes.AddRange(await ImportPullRequestsAsync(pullRequestIds, toFocus));
+        }
+
+        foreach (SlackLink link in slackLinks)
+        {
+            // The app cannot read Slack, so the task gets a placeholder title to rename.
+            ExternalItem item = new(link.Key, link.PlaceholderTitle, link.Url, TaskSource.Slack) { ToFocus = toFocus };
+            outcomes.Add(Describe("That Slack message", await _external.AddOrGetAsync(item)));
         }
 
         int added = outcomes.Count(o => o.Created);
@@ -105,7 +114,7 @@ public partial class ReferenceImportService
         }
     }
 
-    private async Task<List<ReferenceOutcome>> ImportJiraAsync(List<string> keys, bool planForToday)
+    private async Task<List<ReferenceOutcome>> ImportJiraAsync(List<string> keys, bool toFocus)
     {
         List<ReferenceOutcome> outcomes = new();
         JiraConnection connection;
@@ -136,7 +145,7 @@ public partial class ReferenceImportService
                     issue.BrowseUrl,
                     TaskSource.Jira,
                     await _integrations.ProjectForJiraKeyAsync(issue.Key),
-                    issue.DueDate) { PlanForToday = planForToday };
+                    issue.DueDate) { ToFocus = toFocus };
                 outcomes.Add(Describe(issue.Key, await _external.AddOrGetAsync(item)));
             }
             catch (ExternalServiceException ex)
@@ -150,7 +159,7 @@ public partial class ReferenceImportService
         return outcomes;
     }
 
-    private async Task<List<ReferenceOutcome>> ImportPullRequestsAsync(List<int> ids, bool planForToday)
+    private async Task<List<ReferenceOutcome>> ImportPullRequestsAsync(List<int> ids, bool toFocus)
     {
         List<ReferenceOutcome> outcomes = new();
         AzureDevOpsConnection connection;
@@ -184,7 +193,7 @@ public partial class ReferenceImportService
                     settings.PullRequestProjectId,
                     DueDate: null,
                     settings.PullRequestDefaultPriority,
-                    settings.PullRequestDefaultHours) { PlanForToday = planForToday };
+                    settings.PullRequestDefaultHours) { ToFocus = toFocus };
                 outcomes.Add(Describe($"PR {id}", await _external.AddOrGetAsync(item)));
             }
             catch (ExternalServiceException ex)
@@ -227,16 +236,16 @@ public partial class ReferenceImportService
 
     private static ReferenceOutcome Describe(string reference, ExternalAddResult result)
     {
-        string today = result.Task.PlannedFor is not null && (result.Created || result.PlannedForToday) ? " (planned for today)" : string.Empty;
         if (result.Created)
         {
-            return new ReferenceOutcome(reference, $"Added{today}: {result.Task.Title}", Created: true);
+            string lane = result.Task.Lane == TaskLane.Focus ? "Focus" : "the Inbox";
+            return new ReferenceOutcome(reference, $"Added to {lane}: {result.Task.Title}", Created: true);
         }
 
-        string movedToToday = result.PlannedForToday ? ", now planned for today" : string.Empty;
-        return new ReferenceOutcome(reference, $"{reference} is already a task ({TextFormat.Status(result.Task.Status)}{movedToToday}): {result.Task.Title}", Created: false)
+        string movedToFocus = result.MovedToFocus ? ", now in Focus" : string.Empty;
+        return new ReferenceOutcome(reference, $"{reference} is already a task ({TextFormat.Status(result.Task.Status)}{movedToFocus}): {result.Task.Title}", Created: false)
         {
-            Changed = result.PlannedForToday
+            Changed = result.MovedToFocus
         };
     }
 

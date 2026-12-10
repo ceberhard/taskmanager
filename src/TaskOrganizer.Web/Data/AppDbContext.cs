@@ -43,6 +43,7 @@ public class AppDbContext : DbContext
             entity.Property(t => t.Priority).HasConversion<string>().HasMaxLength(20);
             entity.Property(t => t.Status).HasConversion<string>().HasMaxLength(20);
             entity.Property(t => t.Source).HasConversion<string>().HasMaxLength(20);
+            entity.Property(t => t.Lane).HasConversion<string>().HasMaxLength(20);
             entity.HasOne(t => t.Project).WithMany().HasForeignKey(t => t.ProjectId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(t => t.ImportKey).IsUnique();
             entity.HasIndex(t => t.Status);

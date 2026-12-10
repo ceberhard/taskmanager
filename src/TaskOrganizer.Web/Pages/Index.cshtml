@@ -4,8 +4,9 @@
     ViewData["Title"] = "Today";
     ViewData["FocusQuickAdd"] = true;
     TodayView today = Model.Today;
-    double percent = today.TargetHours > 0 ? Math.Min(100, today.PlannedHours / today.TargetHours * 100) : 0;
+    double percent = today.TargetHours > 0 ? Math.Min(100, today.FocusHours / today.TargetHours * 100) : 0;
     (string Label, string Css) inProgress = Display.InProgressLevel(today.InProgressCount);
+    (string Label, string Css) focusLevel = Display.FocusLevel(today.Focus.Count);
 }
 
 <div class="d-flex flex-wrap justify-content-between align-items-baseline">
@@ -17,18 +18,18 @@
         </span>
     </h1>
     <div class="@(today.IsOverTarget ? "text-danger fw-semibold" : "text-muted")">
-        Planned @Display.Hours(today.PlannedHours) of @Display.Hours(today.TargetHours)@(today.IsTargetFromDayPlan ? " available today" : "")
+        Focus @Display.Hours(today.FocusHours) of @Display.Hours(today.TargetHours)@(today.IsTargetFromDayPlan ? " available today" : "")
         @if (today.UnsizedCount > 0)
         {
             <span> · includes @Display.Hours(today.AssumedHours) assumed for @today.UnsizedCount unsized</span>
         }
         @if (today.IsOverTarget)
         {
-            <span> · over target by @Display.Hours(today.PlannedHours - today.TargetHours)</span>
+            <span> · over target by @Display.Hours(today.FocusHours - today.TargetHours)</span>
         }
     </div>
 </div>
-<div class="progress plan-meter mb-3" role="progressbar" aria-label="Planned hours against target" aria-valuenow="@((int)percent)" aria-valuemin="0" aria-valuemax="100">
+<div class="progress plan-meter mb-3" role="progressbar" aria-label="Focus hours against target" aria-valuenow="@((int)percent)" aria-valuemin="0" aria-valuemax="100">
     <div class="progress-bar @(today.IsOverTarget ? "bg-danger" : "")" style="width: @((int)percent)%"></div>
 </div>
 
@@ -59,13 +60,13 @@
 
 <partial name="_ReviewSections" model="Model.Review" />
 
-@if (today.CarriedOver.Count > 0)
+@if (today.Inbox.Count > 0)
 {
-    <section class="mb-4">
-        <h2 class="h5 text-danger">Carried over (@today.CarriedOver.Count)</h2>
-        <p class="small text-muted mb-1">Planned for an earlier day and not finished. Move each one to Today or back to the backlog.</p>
+    <section class="mb-4" id="inbox">
+        <h2 class="h5 text-primary">Inbox (@today.Inbox.Count)</h2>
+        <p class="small text-muted mb-1">New arrivals to sort, oldest first. Send each to Focus, On deck or the Backlog.</p>
         <ul class="task-list">
-            @foreach (WorkTask task in today.CarriedOver)
+            @foreach (WorkTask task in today.Inbox)
             {
                 <partial name="_TaskRow" model="Model.Row(task)" />
             }
@@ -73,14 +74,17 @@
     </section>
 }
 
-<section class="mb-4">
-    <h2 class="h5">To do today (@today.Planned.Count)</h2>
-    @if (today.Planned.Count == 0)
+<section class="mb-4" id="focus">
+    <h2 class="h5">
+        Focus (@today.Focus.Count)
+        <span id="focus-indicator" class="badge fs-6 @focusLevel.Css align-middle ms-1" title="Tasks in Focus: 1 to 4 is fine, 5 to 8 is getting full, more is too many">@focusLevel.Label</span>
+    </h2>
+    @if (today.Focus.Count == 0)
     {
-        <p class="text-muted">Nothing planned yet. Use <a asp-page="/Suggest">Suggest tasks</a>, pull tasks in from the <a asp-page="/Backlog">backlog</a>, or add one above with "today" ticked.</p>
+        <p class="text-muted">Nothing in Focus. Pull something up from On deck below, use <a asp-page="/Suggest">Suggest tasks</a>, or add a task with "focus" ticked.</p>
     }
     <ul class="task-list">
-        @foreach (WorkTask task in today.Planned)
+        @foreach (WorkTask task in today.Focus)
         {
             <partial name="_TaskRow" model="Model.Row(task)" />
         }
@@ -113,6 +117,20 @@
         </ul>
     </section>
 }
+
+<details class="mb-4" id="on-deck">
+    <summary class="h5 d-inline-block">On deck (@today.OnDeck.Count)@(today.PinnedCount > 0 ? $" · {today.PinnedCount} pinned next" : "")</summary>
+    @if (today.OnDeck.Count == 0)
+    {
+        <p class="text-muted small">Nothing on deck. Send tasks here from the Inbox or the <a asp-page="/Backlog">backlog</a>.</p>
+    }
+    <ul class="task-list">
+        @foreach (WorkTask task in today.OnDeck)
+        {
+            <partial name="_TaskRow" model="Model.Row(task)" />
+        }
+    </ul>
+</details>
 
 @if (today.CompletedToday.Count > 0)
 {

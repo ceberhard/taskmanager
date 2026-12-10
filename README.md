@@ -32,22 +32,27 @@ dotnet.exe test
 
 ## Using it
 
-- **Interruption** (beside Add, or `Alt+I`) uses whatever is typed in the quick-add fields; with nothing typed it logs "Interruption at HH:mm" in Today.
-- **Quick-add** is at the top of every page. Press `/` to jump to it, type a title, press Enter. Project, priority, expected delivery date, size in hours and "today" are optional. If it is rejected, the reason appears under the box and what you typed is kept.
+- **Lanes.** Every open task sits in one lane:
+  - **Inbox**: new arrivals waiting to be sorted (quick-add, interruptions, Jira, pull requests and Slack captures all land here).
+  - **Focus**: what you are working on now. Starting a task moves it here, and it is the only lane where a task can be In progress. Unfinished Focus work simply stays in Focus; nothing "carries over". A badge warns when Focus gets big: 1 to 4 tasks OK, 5 to 8 Getting full, 9 or more Too many.
+  - **On deck**: next up. Up to 3 tasks can be pinned to come first ("Pin next"); the rest follow by priority and expected date.
+  - **Backlog**: everything else.
+  - Each task row has one-click buttons to move it to the other lanes. Moving work in progress out of Focus sets it back to To do. Every move is kept in the task's history.
+- **Interruption** (beside Add, or `Alt+I`) uses whatever is typed in the quick-add fields; with nothing typed it logs "Interruption at HH:mm". It lands in the Inbox, or Focus with "focus" ticked.
+- **Quick-add** is at the top of every page. Press `/` to jump to it, type a title, press Enter. Project, priority, expected delivery date and size in hours are optional. New tasks land in the Inbox; tick "focus" to put one straight into Focus. Paste a Slack message link into the title to make it a Slack task linked to that message (the rest of the text is the title). If it is rejected, the reason appears under the box and what you typed is kept.
 - **Task states.** A task is To do, In progress, On hold, Done for today, Done or Dropped.
   - **In progress** rows are blue with a badge. Today shows how many are in progress at once: 1 to 3 OK, 4 to 5 Warning, 6 to 7 Too many, 8 or more Danger.
-  - **On hold** parks a task with a reason in your own words (under "Edit, hold, more" on any task), with an optional check-back date. It is left out of planned hours and suggestions. When the check-back day arrives it appears under "Follow up" at the top of Today and of Suggest tasks. Saved reasons are offered as you type and are managed in Settings.
-  - **Done for today** (the main button on Today) keeps the task on show in green. From the next day it appears under "Finished earlier, confirm" with three choices: Done, Re-open for today, or Backlog. Signing it off dates the completion to when you marked it.
+  - **On hold** parks a task with a reason in your own words (under "Edit, hold, more" on any task), with an optional check-back date. It is left out of Focus hours and suggestions, and is listed under "On hold" on Today unless it sits in the Backlog. When the check-back day arrives it appears under "Follow up" at the top of Today and of Suggest tasks. Saved reasons are offered as you type and are managed in Settings.
+  - **Done for today** (the main button on Today) keeps the task on show in green. From the next day it appears under "Finished earlier, confirm" with four choices: Done, Back to Focus, On deck, or Backlog. Signing it off dates the completion to when you marked it.
   - **Done** closes a task as finished. **Drop** closes it without doing it; only Done counts as delivered work. Both can be reversed from "Closed in the last 14 days" on the Backlog.
   - **Delete** (under "Edit, hold, more", after ticking the confirmation) removes a task and its history for good. It is for tasks created by mistake.
-  - **History** (same place) lists every status change with its reason, and every change of size, priority and planned day.
-- **Today** counts a task with no size at the assumed size, the same as a suggested day does.
-- **Today** starts with a time section (start, stop, log or correct today's time), then what is planned for today, the planned hours against your daily target, and anything carried over from earlier days.
-- **Suggest tasks** (button on Today) plans a day in three steps: tick today's focus projects and set the hours available, read the proposal and the reason given for each task, then untick or swap in tasks and press "Plan these for today". Nothing is planned until that button is pressed. The rules, in order:
-  - Always included, most pressing first: Critical, overdue, due today, in progress, carried over. If these alone go past the hours available, nothing else is proposed and the ones that do not fit are marked.
+  - **History** (same place) lists every status change with its reason, and every change of size, priority and lane (and of planned day, from before lanes).
+- **Today** starts with a time section (start, stop, log or correct today's time), then the review sections (finished earlier, follow up), the Inbox to sort, Focus with its hours against your daily target, done for today, on hold, On deck (folded away, with its count and how many are pinned showing), and what was done today. Focus hours count a task with no size at the assumed size, the same as a suggested day does.
+- **Suggest tasks** (button on Today) fills Focus in three steps: tick today's focus projects and set the hours available, read the proposal and the reason given for each task, then untick or swap in tasks and press "Move these into Focus". Nothing moves until that button is pressed. Tasks already in Focus count toward the hours. Suggestions come from On deck and the Backlog; the Inbox is left for you to sort. The rules, in order:
+  - Always included, most pressing first: Critical, overdue, due today, pinned next on deck. If these alone go past the hours available, nothing else is proposed and the ones that do not fit are marked.
   - One Low task when it fits, picked at random each day and unchanged for the rest of that day.
   - Very High tasks, from any project.
-  - The rest of the day is split between focus projects and everything else (70/30 by default), best first; a task due within 3 working days ranks one priority level higher.
+  - The rest of the day is split between focus projects and everything else (70/30 by default), best first; a task due within 3 working days ranks one priority level higher, and an On deck task comes before a Backlog task of the same rank.
   - A task with no size counts as 1 hour and is marked "assumed".
   - Focus share, assumed size and the due-soon window are in Settings.
   - Step 3 lists the left-out tasks by project, focus projects first, with a title filter.
@@ -55,7 +60,7 @@ dotnet.exe test
 - **Backlog** lists open tasks by project, with a count of open tasks at each priority.
   - Filter by project and priority; the filter is part of the address, so a view can be bookmarked.
   - Collapse or expand projects; the browser remembers which are collapsed.
-  - Filter by status as well (To do, In progress, On hold, Done for today).
+  - Filter by status as well (To do, In progress, On hold, Done for today), and by lane.
   - In edit mode each project has a "Set for all" control that fills priority and/or date into every row of that project; adjust rows, then Save.
   - "Edit priorities, dates and hours" turns every row into inputs with one Save. Ctrl+Up / Ctrl+Down moves down a column. If any row is invalid, nothing is saved.
 - While the clock is running, the time figures on every page update once a minute without reloading.
@@ -67,7 +72,7 @@ dotnet.exe test
 
 All three only read from the outside service; nothing is ever changed in Jira, Azure DevOps or Slack.
 
-- **Jira and pull requests.** Type one or more Jira keys or pull request numbers (or paste their links) in the "Jira key or PR number" box under quick-add, on any page.
+- **Jira, pull requests and Slack links.** Type one or more Jira keys or pull request numbers (or paste their links, or Slack message links) in the "Jira key, PR number or Slack link" box under quick-add, on any page. New tasks land in the Inbox; tick "focus" to put them (and existing ones that can still be worked on) into Focus. A Slack link gets a title such as `Slack message in #C0123ABCD` to rename, since the app cannot read Slack; it shares the Slack capture's key, so the hourly capture never adds the same message again.
   - A Jira ticket becomes `ROC-4698: <summary>` with the ticket's due date, filed under the project its prefix is mapped to (Settings, "Ticket prefix to project"; unmapped goes to Unfiled).
   - A pull request becomes `PR 26512 - <author first name> - <title>`, 0.5 h, High, under the project chosen in Settings.
   - The same ticket or pull request is never added twice; each task links back to it.

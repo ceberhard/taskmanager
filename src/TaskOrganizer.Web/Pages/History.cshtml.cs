@@ -64,6 +64,16 @@ public class HistoryModel : PageModel
             TaskField.PlannedFor => "Planned for",
             _ => change.Field.ToString()
         };
+        if (change.Field == TaskField.Lane)
+        {
+            return $"{field}: {LaneName(change.OldValue)} → {LaneName(change.NewValue)}";
+        }
+
         return $"{field}: {change.OldValue ?? "none"} → {change.NewValue ?? "none"}";
+    }
+
+    private static string LaneName(string? stored)
+    {
+        return Enum.TryParse(stored, out TaskLane lane) ? Display.Lane(lane) : stored ?? "none";
     }
 }

@@ -14,45 +14,46 @@ public class FeedbackRound6Tests
 
     private static TimeOnly T(int hour, int minute) => new(hour, minute);
 
-    // ---- Jira and pull requests straight into Today ----
+    // ---- Jira and pull requests: Inbox, or straight into Focus ----
 
     [Fact]
-    public async Task A_ticket_added_for_today_is_planned_for_today_and_one_added_without_it_waits_in_the_backlog()
+    public async Task A_ticket_added_with_focus_ticked_goes_into_focus_and_one_added_without_it_waits_in_the_inbox()
     {
-        // Tickets often arrive as "this is today's problem"; sending them to the backlog first was an extra step every time.
+        // Tickets often arrive as "this is today's problem"; the rest wait to be sorted rather than piling into the day.
         using TestHost host = new(Monday9am);
         await host.ConnectIntegrationsAsync();
         host.JiraServer.AnswerJson("/rest/api/3/issue/ROC-1", FakeHttpHandler.JiraIssueJson("ROC-1", "Urgent one"));
         host.JiraServer.AnswerJson("/rest/api/3/issue/ROC-2", FakeHttpHandler.JiraIssueJson("ROC-2", "Later one"));
 
-        ReferenceOutcome today = Assert.Single(await host.References.ImportAsync("ROC-1", planForToday: true));
-        await host.References.ImportAsync("ROC-2");
+        ReferenceOutcome focus = Assert.Single(await host.References.ImportAsync("ROC-1", toFocus: true));
+        ReferenceOutcome later = Assert.Single(await host.References.ImportAsync("ROC-2"));
 
-        Assert.Contains("planned for today", today.Message);
+        Assert.StartsWith("Added to Focus", focus.Message);
+        Assert.StartsWith("Added to the Inbox", later.Message);
         List<WorkTask> tasks = await host.Db.Tasks.OrderBy(t => t.Id).ToListAsync();
-        Assert.Equal(Monday, tasks[0].PlannedFor);
-        Assert.Null(tasks[1].PlannedFor);
+        Assert.Equal(TaskLane.Focus, tasks[0].Lane);
+        Assert.Equal(TaskLane.Inbox, tasks[1].Lane);
     }
 
     [Fact]
-    public async Task Adding_an_existing_ticket_for_today_moves_it_into_today_unless_it_is_on_hold()
+    public async Task Adding_an_existing_ticket_with_focus_ticked_moves_it_into_focus_unless_it_is_on_hold()
     {
         using TestHost host = new(Monday9am);
         await host.ConnectIntegrationsAsync();
-        host.JiraServer.AnswerJson("/rest/api/3/issue/ROC-1", FakeHttpHandler.JiraIssueJson("ROC-1", "Waiting in the backlog"));
+        host.JiraServer.AnswerJson("/rest/api/3/issue/ROC-1", FakeHttpHandler.JiraIssueJson("ROC-1", "Waiting in the inbox"));
         host.AzureDevOpsServer.AnswerJson("/example-org/_apis/git/pullrequests/7", FakeHttpHandler.PullRequestJson(7, "Parked review", "Sam Example"));
         await host.References.ImportAsync("ROC-1 7");
         WorkTask parked = await host.Db.Tasks.SingleAsync(t => t.Source == TaskSource.PullRequest);
         await host.Tasks.HoldAsync(parked.Id, "NEEDS TESTING", null);
 
-        List<ReferenceOutcome> outcomes = await host.References.ImportAsync("ROC-1 7", planForToday: true);
+        List<ReferenceOutcome> outcomes = await host.References.ImportAsync("ROC-1 7", toFocus: true);
 
         Assert.True(outcomes[0].Changed);
-        Assert.Contains("now planned for today", outcomes[0].Message);
+        Assert.Contains("now in Focus", outcomes[0].Message);
         Assert.False(outcomes[1].Changed);
         using AppDbContext fresh = host.NewContext();
-        Assert.Equal(Monday, (await fresh.Tasks.SingleAsync(t => t.Source == TaskSource.Jira)).PlannedFor);
-        Assert.Null((await fresh.Tasks.SingleAsync(t => t.Source == TaskSource.PullRequest)).PlannedFor);
+        Assert.Equal(TaskLane.Focus, (await fresh.Tasks.SingleAsync(t => t.Source == TaskSource.Jira)).Lane);
+        Assert.Equal(TaskLane.Inbox, (await fresh.Tasks.SingleAsync(t => t.Source == TaskSource.PullRequest)).Lane);
     }
 
     // ---- Hours on each entry ----

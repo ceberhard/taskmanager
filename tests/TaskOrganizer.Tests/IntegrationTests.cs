@@ -476,7 +476,7 @@ public class IntegrationTests
         Assert.Equal("Export the report for Sam", task.Title);
         Assert.Equal((project.Id, TaskPriority.Critical, new DateOnly(2026, 11, 16), 0.5), (task.ProjectId!.Value, task.Priority, task.DueDate!.Value, task.EstimateHours!.Value));
         Assert.Equal(TaskSource.Interruption, task.Source);
-        Assert.Equal(new DateOnly(2026, 11, 16), task.PlannedFor);
+        Assert.Equal(TaskLane.Inbox, task.Lane);
     }
 
     [Fact]

@@ -32,8 +32,8 @@ public class IndexModel : PageModel
         Clock = await _timeLog.GetClockStatusAsync();
     }
 
-    /// <summary>Rows on Today offer "Done for today" as the main button, with plain Done beside it.</summary>
-    public TaskRowModel Row(WorkTask task) => new(task, Projects, Today.Date, Request.CurrentUrl()) { OfferDoneForToday = true };
+    /// <summary>Focus rows offer "Done for today" as the main button, with plain Done beside it; other lanes keep plain Done.</summary>
+    public TaskRowModel Row(WorkTask task) => new(task, Projects, Today.Date, Request.CurrentUrl()) { OfferDoneForToday = task.Lane == TaskLane.Focus };
 
     public ReviewSectionsModel Review => new(Today, Projects, Request.CurrentUrl());
 

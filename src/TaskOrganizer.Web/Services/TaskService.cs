@@ -18,29 +18,36 @@ public class TaskService
         _settings = settings;
     }
 
-    public async Task<WorkTask> AddAsync(TaskDetails details, TaskSource source = TaskSource.Manual, bool planForToday = false, string? importKey = null, string? externalUrl = null)
+    /// <summary>Most tasks that can be pinned to come first in On deck at once.</summary>
+    public const int MaxPinnedNext = 3;
+
+    /// <summary>
+    /// Adds a task. New work lands in the Inbox to be sorted, unless a lane is given (the "focus"
+    /// tick puts it straight into Focus).
+    /// </summary>
+    public async Task<WorkTask> AddAsync(TaskDetails details, TaskSource source = TaskSource.Manual, TaskLane lane = TaskLane.Inbox, string? importKey = null, string? externalUrl = null)
     {
         WorkTask task = new()
         {
             Source = source,
             Status = WorkTaskStatus.ToDo,
             CreatedAtUtc = _clock.UtcNow,
-            PlannedFor = planForToday ? _clock.Today : null,
+            Lane = RequireKnownLane(lane),
             ImportKey = importKey,
             ExternalUrl = externalUrl
         };
         await ApplyDetailsAsync(task, details, recordChanges: false);
 
         _db.Tasks.Add(task);
-        RecordChange(task, TaskField.PlannedFor, null, FormatDate(task.PlannedFor), task.CreatedAtUtc);
+        RecordChange(task, TaskField.Lane, null, task.Lane.ToString(), task.CreatedAtUtc);
         _db.TaskStatusChanges.Add(new TaskStatusChange { WorkTask = task, FromStatus = null, ToStatus = task.Status, ChangedAtUtc = task.CreatedAtUtc });
         await _db.SaveChangesAsync();
         return task;
     }
 
     /// <summary>
-    /// Records an interruption with no input at all: it is created now, planned for today,
-    /// and given a placeholder title that can be edited once the interruption is dealt with.
+    /// Records an interruption with no input at all: it is created now, in the Inbox, and given a
+    /// placeholder title that can be edited once the interruption is dealt with.
     /// </summary>
     public async Task<WorkTask> AddInterruptionAsync(string? title = null)
     {
@@ -49,12 +56,13 @@ public class TaskService
 
     /// <summary>
     /// Records an interruption using whatever was typed into quick-add. Only the title gets a
-    /// default ("Interruption at HH:mm"), so one click with nothing typed still works.
+    /// default ("Interruption at HH:mm"), so one click with nothing typed still works. Like any new
+    /// task it lands in the Inbox unless Focus is asked for.
     /// </summary>
-    public async Task<WorkTask> AddInterruptionAsync(TaskDetails typed)
+    public async Task<WorkTask> AddInterruptionAsync(TaskDetails typed, TaskLane lane = TaskLane.Inbox)
     {
         string title = string.IsNullOrWhiteSpace(typed.Title) ? $"Interruption at {_clock.LocalNow:HH:mm}" : typed.Title;
-        return await AddAsync(typed with { Title = title }, TaskSource.Interruption, planForToday: true);
+        return await AddAsync(typed with { Title = title }, TaskSource.Interruption, lane);
     }
 
     public async Task UpdateDetailsAsync(int id, TaskDetails details)
@@ -112,7 +120,18 @@ public class TaskService
         return changed;
     }
 
-    public Task StartAsync(int id) => ChangeStatusAsync(id, WorkTaskStatus.InProgress);
+    /// <summary>Starts work on a task. Focus is the only lane for work in progress, so the task moves there.</summary>
+    public async Task StartAsync(int id)
+    {
+        WorkTask task = await FindAsync(id);
+        if (task.Status != WorkTaskStatus.InProgress)
+        {
+            ApplyStatus(task, WorkTaskStatus.InProgress, null);
+        }
+
+        SetLane(task, TaskLane.Focus);
+        await _db.SaveChangesAsync();
+    }
 
     public Task PauseAsync(int id) => ChangeStatusAsync(id, WorkTaskStatus.ToDo);
 
@@ -167,8 +186,8 @@ public class TaskService
         await _db.SaveChangesAsync();
     }
 
-    /// <summary>Review choice: the task was not finished after all, so it goes back into today's work.</summary>
-    public async Task ReopenForTodayAsync(int id)
+    /// <summary>Review choice: the task was not finished after all, so it goes back into Focus.</summary>
+    public async Task ReopenToFocusAsync(int id)
     {
         WorkTask task = await FindAsync(id);
         if (!task.IsWorkable)
@@ -176,20 +195,65 @@ public class TaskService
             ApplyStatus(task, WorkTaskStatus.ToDo, null);
         }
 
-        SetPlannedFor(task, _clock.Today);
+        SetLane(task, TaskLane.Focus);
         await _db.SaveChangesAsync();
     }
 
-    /// <summary>Review choice: more to do, but not today. The task returns to the backlog unplanned.</summary>
-    public async Task ReturnToBacklogAsync(int id)
+    /// <summary>Review choice, or a plain move: more to do, but not now. The task returns to the backlog.</summary>
+    public Task ReturnToBacklogAsync(int id) => MoveToLaneAsync(id, TaskLane.Backlog);
+
+    /// <summary>
+    /// Moves an open task to another lane. Work in progress stays in Focus, so a task leaving Focus
+    /// while in progress goes back to To do; a task done for today that is moved elsewhere was not
+    /// finished after all, so it goes back to To do too. Leaving On deck clears its pin.
+    /// </summary>
+    public async Task MoveToLaneAsync(int id, TaskLane lane)
     {
+        RequireKnownLane(lane);
         WorkTask task = await FindAsync(id);
-        if (task.Status == WorkTaskStatus.DoneForToday)
+        if (task.IsClosed)
         {
-            ApplyStatus(task, WorkTaskStatus.ToDo, null);
+            throw new DomainRuleException("This task is closed. Reopen it first.");
         }
 
-        SetPlannedFor(task, null);
+        if (lane == TaskLane.Focus && task.Lane != TaskLane.Focus && !task.IsWorkable)
+        {
+            throw new DomainRuleException("This task is on hold or done for today. Resume or re-open it first.");
+        }
+
+        MoveOpenTask(task, lane);
+        await _db.SaveChangesAsync();
+    }
+
+    /// <summary>Pins an On deck task to come first. At most three are pinned at once.</summary>
+    public async Task PinNextAsync(int id)
+    {
+        WorkTask task = await FindAsync(id);
+        if (!task.IsOpen || task.Lane != TaskLane.OnDeck)
+        {
+            throw new DomainRuleException("Only open tasks in On deck can be pinned next.");
+        }
+
+        if (task.PinnedNextAtUtc is not null)
+        {
+            return;
+        }
+
+        int pinned = await _db.Tasks.CountAsync(t => t.PinnedNextAtUtc != null && t.Lane == TaskLane.OnDeck
+            && t.Status != WorkTaskStatus.Completed && t.Status != WorkTaskStatus.Dropped);
+        if (pinned >= MaxPinnedNext)
+        {
+            throw new DomainRuleException($"Up to {MaxPinnedNext} tasks can be pinned next. Unpin one first.");
+        }
+
+        task.PinnedNextAtUtc = _clock.UtcNow;
+        await _db.SaveChangesAsync();
+    }
+
+    public async Task UnpinAsync(int id)
+    {
+        WorkTask task = await FindAsync(id);
+        task.PinnedNextAtUtc = null;
         await _db.SaveChangesAsync();
     }
 
@@ -221,26 +285,12 @@ public class TaskService
         return await _db.Tasks.Include(t => t.Project).FirstOrDefaultAsync(t => t.Id == id);
     }
 
-    public async Task PlanForTodayAsync(int id)
-    {
-        WorkTask task = await FindAsync(id);
-        if (!task.IsWorkable)
-        {
-            throw new DomainRuleException(task.IsClosed
-                ? "Only open tasks can be planned for today. Reopen it first."
-                : "This task is on hold or done for today. Resume or re-open it first.");
-        }
-
-        SetPlannedFor(task, _clock.Today);
-        await _db.SaveChangesAsync();
-    }
-
     /// <summary>
-    /// Plans several tasks for today in one save, as when a suggested day is accepted.
-    /// If any task no longer exists or has been closed since it was offered, nothing is
-    /// planned and the message names it. Returns how many tasks were newly planned.
+    /// Moves several tasks into Focus in one save, as when a suggested day is accepted. If any
+    /// task no longer exists or can no longer be worked on, nothing moves and the message names
+    /// it. Returns how many tasks newly joined Focus.
     /// </summary>
-    public async Task<int> PlanManyForTodayAsync(IReadOnlyCollection<int> ids)
+    public async Task<int> MoveManyToFocusAsync(IReadOnlyCollection<int> ids)
     {
         List<int> distinctIds = ids.Distinct().ToList();
         List<WorkTask> tasks = await _db.Tasks.Where(t => distinctIds.Contains(t.Id)).ToListAsync();
@@ -255,19 +305,18 @@ public class TaskService
         problems.AddRange(tasks.Where(t => t.IsOpen && !t.IsWorkable).Select(t => $"\"{Shorten(t.Title)}\" is on hold or done for today."));
         if (problems.Count > 0)
         {
-            throw new DomainRuleException("Nothing was planned. " + string.Join(" ", problems) + " Ask for a new suggestion.");
+            throw new DomainRuleException("Nothing was moved. " + string.Join(" ", problems) + " Ask for a new suggestion.");
         }
 
-        DateOnly today = _clock.Today;
-        int planned = 0;
-        foreach (WorkTask task in tasks.Where(t => t.PlannedFor != today))
+        int moved = 0;
+        foreach (WorkTask task in tasks.Where(t => t.Lane != TaskLane.Focus))
         {
-            SetPlannedFor(task, today);
-            planned++;
+            MoveOpenTask(task, TaskLane.Focus);
+            moved++;
         }
 
         await _db.SaveChangesAsync();
-        return planned;
+        return moved;
     }
 
     public async Task<TodayView> GetTodayAsync()
@@ -278,8 +327,9 @@ public class TaskService
             .Where(t => t.Status != WorkTaskStatus.Completed && t.Status != WorkTaskStatus.Dropped)
             .ToListAsync();
 
-        List<WorkTask> planned = TaskOrdering.ForWork(open.Where(t => t.IsWorkable && t.PlannedFor == today));
-        List<WorkTask> carriedOver = TaskOrdering.ForWork(open.Where(t => t.IsWorkable && t.PlannedFor < today));
+        List<WorkTask> focus = TaskOrdering.ForWork(open.Where(t => t.IsWorkable && t.Lane == TaskLane.Focus));
+        List<WorkTask> inbox = open.Where(t => t.IsWorkable && t.Lane == TaskLane.Inbox).OrderBy(t => t.CreatedAtUtc).ToList();
+        List<WorkTask> onDeck = TaskOrdering.ForOnDeck(open.Where(t => t.IsWorkable && t.Lane == TaskLane.OnDeck));
 
         // Done for today splits on the day it was marked: today's stay on show, earlier ones await review.
         List<WorkTask> doneForToday = open.Where(t => t.Status == WorkTaskStatus.DoneForToday).OrderBy(t => t.DoneForTodayAtUtc).ToList();
@@ -287,10 +337,10 @@ public class TaskService
         List<WorkTask> awaitingReview = doneForToday.Where(t => MarkedDoneOn(t) < today).ToList();
 
         // On hold: those whose check-back day has come are brought up for follow-up; the rest
-        // stay listed only if they were part of a day's plan.
+        // stay listed only if they sit in a lane shown on Today (not the backlog).
         List<WorkTask> onHold = TaskOrdering.ForWork(open.Where(t => t.Status == WorkTaskStatus.OnHold));
         List<WorkTask> followUps = onHold.Where(t => t.HoldCheckBackOn <= today).OrderBy(t => t.HoldCheckBackOn).ToList();
-        List<WorkTask> parked = onHold.Where(t => !(t.HoldCheckBackOn <= today) && t.PlannedFor is not null).ToList();
+        List<WorkTask> parked = onHold.Where(t => !(t.HoldCheckBackOn <= today) && t.Lane != TaskLane.Backlog).ToList();
 
         // Completed timestamps are UTC; look a day either side and then compare local dates.
         DateTime windowStartUtc = _clock.UtcNow.AddDays(-2);
@@ -306,10 +356,10 @@ public class TaskService
         AppSettings settings = await _settings.GetAsync();
 
         // Unsized tasks count at the assumed size, the same as in a suggested day, so the two
-        // pages never give different answers to "how full is today".
-        int unsizedCount = planned.Count(t => t.EstimateHours is null);
+        // pages never give different answers to "how full is Focus".
+        int unsizedCount = focus.Count(t => t.EstimateHours is null);
         double assumedHours = unsizedCount * settings.AssumedUnsizedHours;
-        double plannedHours = planned.Sum(t => t.EstimateHours ?? 0) + assumedHours;
+        double focusHours = focus.Sum(t => t.EstimateHours ?? 0) + assumedHours;
 
         // If a suggestion was accepted today, the hours entered for it are today's capacity.
         DayPlan? latestPlan = await _db.DayPlans
@@ -319,10 +369,11 @@ public class TaskService
 
         return new TodayView(
             today,
-            planned,
-            carriedOver,
+            inbox,
+            focus,
+            onDeck,
             completedToday,
-            plannedHours,
+            focusHours,
             unsizedCount,
             assumedHours,
             latestPlan?.HoursAvailable ?? settings.DailyPlanTargetHours,
@@ -332,7 +383,8 @@ public class TaskService
             AwaitingReview = awaitingReview,
             FollowUps = followUps,
             OnHold = parked,
-            InProgressCount = open.Count(t => t.Status == WorkTaskStatus.InProgress)
+            InProgressCount = open.Count(t => t.Status == WorkTaskStatus.InProgress),
+            PinnedCount = onDeck.Count(t => t.PinnedNextAtUtc is not null)
         };
     }
 
@@ -532,10 +584,34 @@ public class TaskService
 
     private static string Shorten(string title) => title.Length <= 60 ? title : title[..57] + "...";
 
-    private void SetPlannedFor(WorkTask task, DateOnly? plannedFor)
+    /// <summary>
+    /// The one rule for moving an open task between lanes; the caller saves. Keeps In progress in
+    /// Focus only, sends done-for-today work back to To do when it leaves Focus, and clears an On
+    /// deck pin when the task leaves On deck.
+    /// </summary>
+    private void MoveOpenTask(WorkTask task, TaskLane lane)
     {
-        RecordChange(task, TaskField.PlannedFor, FormatDate(task.PlannedFor), FormatDate(plannedFor), _clock.UtcNow);
-        task.PlannedFor = plannedFor;
+        if (lane != TaskLane.Focus && task.Status is WorkTaskStatus.InProgress or WorkTaskStatus.DoneForToday)
+        {
+            ApplyStatus(task, WorkTaskStatus.ToDo, null);
+        }
+
+        SetLane(task, lane);
+    }
+
+    private void SetLane(WorkTask task, TaskLane lane)
+    {
+        RecordChange(task, TaskField.Lane, task.Lane.ToString(), lane.ToString(), _clock.UtcNow);
+        task.Lane = lane;
+        if (lane != TaskLane.OnDeck)
+        {
+            task.PinnedNextAtUtc = null;
+        }
+    }
+
+    private static TaskLane RequireKnownLane(TaskLane lane)
+    {
+        return Enum.IsDefined(lane) ? lane : throw new DomainRuleException("Unknown lane.");
     }
 
     /// <summary>Adds a history row to the pending save, but only when the value really changed.</summary>
@@ -557,8 +633,6 @@ public class TaskService
     }
 
     private static string? FormatHours(double? hours) => hours?.ToString("0.##", CultureInfo.InvariantCulture);
-
-    private static string? FormatDate(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>Returns what is wrong with a priority and size, or null when both are acceptable.</summary>
     private static string? PlanningProblem(TaskPriority priority, double? estimateHours)

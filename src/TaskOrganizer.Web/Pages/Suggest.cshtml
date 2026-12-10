@@ -50,23 +50,23 @@
         }
 
         <div class="sticky-top bg-white border-bottom py-2 mb-3 d-flex flex-wrap gap-3 align-items-center">
-            <button type="submit" class="btn btn-primary">Plan these for today</button>
+            <button type="submit" class="btn btn-primary">Move these into Focus</button>
             <span id="proposal-total" class="@(proposal.IsOverAvailable ? "text-danger fw-semibold" : "")">
                 @Display.Hours(proposal.TotalHours) of @Display.Hours(proposal.HoursAvailable)
             </span>
             @if (proposal.AlreadyPlannedCount > 0)
             {
-                <span class="small text-muted">includes @Display.Hours(proposal.AlreadyPlannedHours) already planned today (@proposal.AlreadyPlannedCount)</span>
+                <span class="small text-muted">includes @Display.Hours(proposal.AlreadyPlannedHours) already in Focus (@proposal.AlreadyPlannedCount)</span>
             }
             <a asp-page="/Index" class="small">Cancel</a>
         </div>
 
         <section class="mb-4">
             <h2 class="h5">Step 2: proposed (@proposal.Suggested.Count)</h2>
-            <p class="small text-muted mb-1">Untick anything you disagree with. Nothing is planned until you press the button.</p>
+            <p class="small text-muted mb-1">Drawn from On deck first, then the backlog; the Inbox is left for you to sort. Untick anything you disagree with. Nothing moves until you press the button.</p>
             @if (proposal.Suggested.Count == 0)
             {
-                <p class="text-muted">Nothing to suggest: there is no room left today, or no open tasks outside today's plan.</p>
+                <p class="text-muted">Nothing to suggest: there is no room left today, or nothing on deck or in the backlog.</p>
             }
             @foreach (SuggestedTask item in proposal.Suggested)
             {
@@ -133,7 +133,7 @@
             </div>
         </section>
 
-        <button type="submit" class="btn btn-primary mb-4">Plan these for today</button>
+        <button type="submit" class="btn btn-primary mb-4">Move these into Focus</button>
     </form>
 }
 

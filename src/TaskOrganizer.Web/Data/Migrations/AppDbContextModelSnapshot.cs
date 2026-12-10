@@ -364,6 +364,14 @@ namespace TaskOrganizer.Web.Data.Migrations
                     b.Property<string>("ImportKey")
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Lane")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("PinnedNextAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateOnly?>("PlannedFor")
                         .HasColumnType("TEXT");
 

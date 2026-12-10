@@ -4,7 +4,8 @@ public enum TaskField
 {
     EstimateHours = 0,
     Priority = 1,
-    PlannedFor = 2
+    PlannedFor = 2,
+    Lane = 3
 }
 
 /// <summary>

@@ -16,10 +16,11 @@ public class PageTests
         return factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.CountAsync());
     }
 
+    /// <summary>Existing work waiting in the backlog, as most tasks are; tests of new arrivals add through the page instead.</summary>
     private static Task<WorkTask> AddTaskAsync(AppFactory factory, string title, TaskPriority priority = TaskPriority.Medium, int? projectId = null)
     {
         return factory.WithServicesAsync(services =>
-            services.GetRequiredService<TaskService>().AddAsync(new TaskDetails(title, projectId, priority, null, null)));
+            services.GetRequiredService<TaskService>().AddAsync(new TaskDetails(title, projectId, priority, null, null), lane: TaskLane.Backlog));
     }
 
     [Theory]
@@ -293,8 +294,8 @@ public class PageTests
         Assert.Contains("Critical</span>", html);
         Assert.Contains("High priority", html);
         List<WorkTask> saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.ToListAsync());
-        Assert.All(saved, task => Assert.Null(task.PlannedFor));
-        Assert.Equal(0, await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().TaskFieldChanges.CountAsync()));
+        Assert.All(saved, task => Assert.NotEqual(TaskLane.Focus, task.Lane));
+        Assert.Equal(0, await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().TaskFieldChanges.CountAsync(c => c.OldValue != null)));
     }
 
     [Fact]
@@ -313,13 +314,13 @@ public class PageTests
 
         string html = await response.Content.ReadAsStringAsync();
         Assert.Equal("/", response.RequestMessage!.RequestUri!.AbsolutePath);
-        Assert.Contains("2 tasks planned for today.", html);
+        Assert.Contains("2 tasks moved into Focus.", html);
         List<WorkTask> saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.OrderBy(t => t.Id).ToListAsync());
-        Assert.Equal(factory.Today, saved.Single(t => t.Id == kept.Id).PlannedFor);
-        Assert.Equal(factory.Today, saved.Single(t => t.Id == swappedIn.Id).PlannedFor);
-        Assert.Null(saved.Single(t => t.Id == removed.Id).PlannedFor);
+        Assert.Equal(TaskLane.Focus, saved.Single(t => t.Id == kept.Id).Lane);
+        Assert.Equal(TaskLane.Focus, saved.Single(t => t.Id == swappedIn.Id).Lane);
+        Assert.NotEqual(TaskLane.Focus, saved.Single(t => t.Id == removed.Id).Lane);
         int historyRows = await factory.WithServicesAsync(services =>
-            services.GetRequiredService<AppDbContext>().TaskFieldChanges.CountAsync(c => c.Field == TaskField.PlannedFor));
+            services.GetRequiredService<AppDbContext>().TaskFieldChanges.CountAsync(c => c.Field == TaskField.Lane && c.NewValue == "Focus"));
         Assert.Equal(2, historyRows);
     }
 
@@ -342,12 +343,12 @@ public class PageTests
         });
 
         string html = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync());
-        Assert.Contains("Nothing was planned.", html);
+        Assert.Contains("Nothing was moved.", html);
         Assert.Contains("Finished meanwhile", html);
         Assert.Equal("/Suggest", response.RequestMessage!.RequestUri!.AbsolutePath);
         Assert.Contains("Hours=6", response.RequestMessage.RequestUri.Query);
         WorkTask stillOpen = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.SingleAsync(t => t.Id == open.Id));
-        Assert.Null(stillOpen.PlannedFor);
+        Assert.NotEqual(TaskLane.Focus, stillOpen.Lane);
     }
 
     [Fact]
@@ -404,9 +405,9 @@ public class PageTests
 
         HttpResponseMessage response = await PostFormAsync(client, "/Suggest?Proposed=true", "/Suggest?handler=Commit", Array.Empty<KeyValuePair<string, string>>());
 
-        Assert.Contains("0 tasks planned for today.", await response.Content.ReadAsStringAsync());
+        Assert.Contains("0 tasks moved into Focus.", await response.Content.ReadAsStringAsync());
         WorkTask saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.SingleAsync());
-        Assert.Null(saved.PlannedFor);
+        Assert.NotEqual(TaskLane.Focus, saved.Lane);
     }
 
     [Fact]
@@ -423,7 +424,7 @@ public class PageTests
 
         Assert.Contains("Nothing was planned. The selection could not be read.", await response.Content.ReadAsStringAsync());
         WorkTask saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.SingleAsync());
-        Assert.Null(saved.PlannedFor);
+        Assert.NotEqual(TaskLane.Focus, saved.Lane);
     }
 
     [Fact]
@@ -442,7 +443,7 @@ public class PageTests
         string today = WebUtility.HtmlDecode(await accepted.Content.ReadAsStringAsync());
         string suggestAgain = await client.GetStringAsync("/Suggest");
 
-        Assert.Contains("Planned 1 h of 6 h available today", today);
+        Assert.Contains("Focus 1 h of 6 h available today", today);
         Assert.Contains("includes 1 h assumed for 1 unsized", today);
         Assert.Contains($"name=\"Focus\" value=\"{focus.Id}\" class=\"form-check-input\" checked=\"checked\"", suggestAgain);
         Assert.Contains("name=\"Hours\" value=\"6\"", suggestAgain);
@@ -800,5 +801,76 @@ public class PageTests
         Assert.Contains("Week of ", html);
         Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(tenWeeks.Split("id=\"hours-table\"")[1].Split("</table>")[0], "<tr><td>").Count);
         Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(bogusRange.Split("id=\"hours-table\"")[1].Split("</table>")[0], "<tr><td>").Count);
+    }
+
+    [Theory]
+    [InlineData(4, "OK", "text-bg-success")]
+    [InlineData(5, "Getting full", "text-bg-warning")]
+    [InlineData(8, "Getting full", "text-bg-warning")]
+    [InlineData(9, "Too many", "text-bg-danger")]
+    public async Task Focus_warns_when_it_holds_more_than_four_tasks_and_turns_red_past_eight(int count, string label, string css)
+    {
+        // If Focus needs scrolling to see, it has stopped meaning anything.
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        await factory.WithServicesAsync(async services =>
+        {
+            TaskService tasks = services.GetRequiredService<TaskService>();
+            for (int number = 1; number <= count; number++)
+            {
+                await tasks.AddAsync(new TaskDetails($"Focus task {number}", null, TaskPriority.Medium, null, null), lane: TaskLane.Focus);
+            }
+
+            return true;
+        });
+
+        string html = await client.GetStringAsync("/");
+
+        Assert.Matches($"id=\"focus-indicator\" class=\"badge fs-6 {css}[^>]*>{label}<", html);
+        Assert.Contains($"Focus ({count})", html);
+    }
+
+    [Fact]
+    public async Task Quick_add_lands_in_the_inbox_unless_focus_is_ticked_and_a_slack_link_in_it_makes_a_linked_slack_task()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        string link = "https://example.slack.com/archives/C0123ABCD/p1700000000123456";
+
+        await PostFormAsync(client, "/", "/Actions?handler=Add", new[] { Field("title", "Sort me later"), Field("returnUrl", "/") });
+        await PostFormAsync(client, "/", "/Actions?handler=Add", new[] { Field("title", "Do it now"), Field("toFocus", "true"), Field("returnUrl", "/") });
+        HttpResponseMessage slack = await PostFormAsync(client, "/", "/Actions?handler=Add", new[] { Field("title", $"Answer the export question {link}"), Field("returnUrl", "/") });
+        HttpResponseMessage again = await PostFormAsync(client, "/", "/Actions?handler=Add", new[] { Field("title", link), Field("returnUrl", "/") });
+
+        List<WorkTask> saved = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().Tasks.OrderBy(t => t.Id).ToListAsync());
+        Assert.Equal(new[] { TaskLane.Inbox, TaskLane.Focus, TaskLane.Inbox }, saved.Select(t => t.Lane));
+        WorkTask slackTask = saved[2];
+        Assert.Equal(("Answer the export question", TaskSource.Slack, link, "slack:C0123ABCD/1700000000.123456"), (slackTask.Title, slackTask.Source, slackTask.ExternalUrl!, slackTask.ImportKey!));
+        Assert.Contains("Added to the Inbox: Answer the export question", WebUtility.HtmlDecode(await slack.Content.ReadAsStringAsync()));
+        Assert.Contains("That Slack message is already a task", WebUtility.HtmlDecode(await again.Content.ReadAsStringAsync()));
+        string today = WebUtility.HtmlDecode(await client.GetStringAsync("/"));
+        Assert.Contains("Inbox (2)", today);
+    }
+
+    [Fact]
+    public async Task Each_inbox_task_is_sorted_with_one_click_to_focus_on_deck_or_backlog()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        WorkTask task = await factory.WithServicesAsync(services =>
+            services.GetRequiredService<TaskService>().AddAsync(new TaskDetails("Just arrived", null, TaskPriority.Medium, null, null)));
+
+        string html = await client.GetStringAsync("/");
+        HttpResponseMessage moved = await PostFormAsync(client, "/", "/Actions?handler=MoveTo", new[] { Field("id", task.Id.ToString()), Field("lane", "OnDeck"), Field("returnUrl", "/") });
+        string after = WebUtility.HtmlDecode(await moved.Content.ReadAsStringAsync());
+
+        string inbox = html.Split("id=\"inbox\"")[1].Split("</section>")[0];
+        foreach (string lane in new[] { "Focus", "OnDeck", "Backlog" })
+        {
+            Assert.Contains($"name=\"lane\" value=\"{lane}\"", inbox);
+        }
+
+        Assert.DoesNotContain("id=\"inbox\"", after);
+        Assert.Contains("On deck (1)", after);
     }
 }

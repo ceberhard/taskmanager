@@ -93,6 +93,11 @@
         {
             <label class="small"><input type="checkbox" name="Status" value="@status" class="form-check-input" checked="@Model.Status.Contains(status)" /> @Display.Status(status)</label>
         }
+        <strong class="small ms-2">Lane</strong>
+        @foreach (TaskLane lane in Display.Lanes)
+        {
+            <label class="small"><input type="checkbox" name="Lane" value="@lane" class="form-check-input" checked="@Model.Lane.Contains(lane)" /> @Display.Lane(lane)</label>
+        }
         <button type="submit" class="btn btn-sm btn-primary">Apply filter</button>
         @if (backlog.IsFiltered)
         {
@@ -135,6 +140,10 @@
         @foreach (WorkTaskStatus status in Model.Status)
         {
             <input type="hidden" name="Status" value="@status" />
+        }
+        @foreach (TaskLane lane in Model.Lane)
+        {
+            <input type="hidden" name="Lane" value="@lane" />
         }
         @if (!string.IsNullOrWhiteSpace(Model.Title))
         {

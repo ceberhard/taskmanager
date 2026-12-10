@@ -63,6 +63,22 @@ public static partial class Display
         _ => ("Danger", "text-bg-danger")
     };
 
+    public static readonly IReadOnlyList<TaskLane> Lanes = new[] { TaskLane.Inbox, TaskLane.Focus, TaskLane.OnDeck, TaskLane.Backlog };
+
+    public static string Lane(TaskLane lane) => lane == TaskLane.OnDeck ? "On deck" : lane.ToString();
+
+    /// <summary>
+    /// How full Focus is, in tasks: 1 to 4 is fine, 5 to 8 a warning, more is too many. If Focus
+    /// needs scrolling to see, it has stopped meaning anything.
+    /// </summary>
+    public static (string Label, string Css) FocusLevel(int count) => count switch
+    {
+        0 => ("Focus empty", "text-bg-secondary"),
+        <= 4 => ("OK", "text-bg-success"),
+        <= 8 => ("Getting full", "text-bg-warning"),
+        _ => ("Too many", "text-bg-danger")
+    };
+
     public static string Hours(double hours) => TextFormat.Hours(hours);
 
     public static string SignedHours(double hours) => hours.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + " h";

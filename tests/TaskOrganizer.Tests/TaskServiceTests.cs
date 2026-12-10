@@ -161,7 +161,7 @@ public class TaskServiceTests
         await host.Tasks.UpdateDetailsAsync(task.Id, new TaskDetails("Grows", null, TaskPriority.Medium, null, 8));
 
         using AppDbContext fresh = host.NewContext();
-        TaskFieldChange change = await fresh.TaskFieldChanges.SingleAsync(c => c.WorkTaskId == task.Id);
+        TaskFieldChange change = await fresh.TaskFieldChanges.SingleAsync(c => c.WorkTaskId == task.Id && c.Field != TaskField.Lane);
         Assert.Equal(TaskField.EstimateHours, change.Field);
         Assert.Equal("2", change.OldValue);
         Assert.Equal("8", change.NewValue);
@@ -178,7 +178,7 @@ public class TaskServiceTests
         await host.Tasks.UpdateDetailsAsync(task.Id, new TaskDetails("Unsized", null, TaskPriority.VeryHigh, null, 0.5));
 
         using AppDbContext fresh = host.NewContext();
-        List<TaskFieldChange> changes = await fresh.TaskFieldChanges.Where(c => c.WorkTaskId == task.Id).OrderBy(c => c.Field).ToListAsync();
+        List<TaskFieldChange> changes = await fresh.TaskFieldChanges.Where(c => c.WorkTaskId == task.Id && c.Field != TaskField.Lane).OrderBy(c => c.Field).ToListAsync();
         Assert.Equal(2, changes.Count);
         TaskFieldChange size = changes.Single(c => c.Field == TaskField.EstimateHours);
         Assert.Null(size.OldValue);
@@ -199,61 +199,64 @@ public class TaskServiceTests
         await host.Tasks.ReturnToBacklogAsync(task.Id);
 
         using AppDbContext fresh = host.NewContext();
-        Assert.Equal(0, await fresh.TaskFieldChanges.CountAsync());
+        Assert.Equal(0, await fresh.TaskFieldChanges.CountAsync(c => c.Field != TaskField.Lane));
     }
 
     [Fact]
-    public async Task A_task_planned_on_three_different_days_shows_three_plan_records()
+    public async Task Every_lane_move_is_kept_in_the_tasks_history()
     {
-        // A task that keeps being re-planned is the clearest sign of a day that was over-committed.
+        // A task bouncing between Focus and On deck is the clearest sign of a day that was over-committed.
         using TestHost host = new(Monday9am);
-        WorkTask task = await host.Tasks.AddAsync(Details("Keeps slipping"), planForToday: true);
-        await host.Tasks.PlanForTodayAsync(task.Id);
+        WorkTask task = await host.Tasks.AddAsync(Details("Keeps slipping"));
+        await host.Tasks.MoveToLaneAsync(task.Id, TaskLane.Focus);
+        await host.Tasks.MoveToLaneAsync(task.Id, TaskLane.Focus);
         host.Time.SetLocal(new DateTime(2026, 11, 17, 8, 0, 0));
-        await host.Tasks.PlanForTodayAsync(task.Id);
-        host.Time.SetLocal(new DateTime(2026, 11, 18, 8, 0, 0));
-        await host.Tasks.PlanForTodayAsync(task.Id);
+        await host.Tasks.MoveToLaneAsync(task.Id, TaskLane.OnDeck);
         await host.Tasks.ReturnToBacklogAsync(task.Id);
 
         using AppDbContext fresh = host.NewContext();
-        List<TaskFieldChange> plans = await fresh.TaskFieldChanges
-            .Where(c => c.WorkTaskId == task.Id && c.Field == TaskField.PlannedFor)
+        List<TaskFieldChange> moves = await fresh.TaskFieldChanges
+            .Where(c => c.WorkTaskId == task.Id && c.Field == TaskField.Lane)
             .OrderBy(c => c.Id)
             .ToListAsync();
-        Assert.Equal(new string?[] { "2026-11-16", "2026-11-17", "2026-11-18", null }, plans.Select(c => c.NewValue));
-        Assert.Equal(new string?[] { null, "2026-11-16", "2026-11-17", "2026-11-18" }, plans.Select(c => c.OldValue));
+        Assert.Equal(new string?[] { "Inbox", "Focus", "OnDeck", "Backlog" }, moves.Select(c => c.NewValue));
+        Assert.Equal(new string?[] { null, "Inbox", "Focus", "OnDeck" }, moves.Select(c => c.OldValue));
     }
 
     [Fact]
-    public async Task A_task_pulled_into_today_shows_in_the_today_view_and_leaves_when_sent_back()
+    public async Task A_new_task_lands_in_the_inbox_and_shows_there_until_it_is_sorted()
     {
+        // New arrivals wait to be sorted instead of piling straight into the day.
         using TestHost host = new(Monday9am);
-        WorkTask task = await host.Tasks.AddAsync(Details("Plan me"));
+        WorkTask task = await host.Tasks.AddAsync(Details("Sort me"));
 
-        await host.Tasks.PlanForTodayAsync(task.Id);
-        TodayView planned = await host.Tasks.GetTodayAsync();
+        TodayView arrived = await host.Tasks.GetTodayAsync();
+        await host.Tasks.MoveToLaneAsync(task.Id, TaskLane.Focus);
+        TodayView focused = await host.Tasks.GetTodayAsync();
         await host.Tasks.ReturnToBacklogAsync(task.Id);
         TodayView afterReturn = await host.Tasks.GetTodayAsync();
 
-        Assert.Equal(task.Id, Assert.Single(planned.Planned).Id);
-        Assert.Empty(afterReturn.Planned);
-        Assert.Empty(afterReturn.CarriedOver);
+        Assert.Equal(task.Id, Assert.Single(arrived.Inbox).Id);
+        Assert.Empty(arrived.Focus);
+        Assert.Equal(task.Id, Assert.Single(focused.Focus).Id);
+        Assert.Empty(focused.Inbox);
+        Assert.Empty(afterReturn.Focus);
+        Assert.Empty(afterReturn.OnDeck);
     }
 
     [Fact]
-    public async Task A_task_planned_yesterday_and_not_finished_is_carried_over_not_silently_kept_or_lost()
+    public async Task Unfinished_focus_work_is_still_in_focus_the_next_day_with_nothing_carried_over()
     {
-        // Unfinished work has to be re-decided each morning; hiding it would hide how far behind the day ran.
+        // Lanes replace "carried over": work stays where it was put until it is finished or moved.
         using TestHost host = new(Monday9am);
-        WorkTask unfinished = await host.Tasks.AddAsync(Details("Not finished"), planForToday: true);
-        WorkTask finished = await host.Tasks.AddAsync(Details("Finished"), planForToday: true);
+        WorkTask unfinished = await host.Tasks.AddAsync(Details("Not finished"), lane: TaskLane.Focus);
+        WorkTask finished = await host.Tasks.AddAsync(Details("Finished"), lane: TaskLane.Focus);
         await host.Tasks.CompleteAsync(finished.Id);
 
         host.Time.SetLocal(new DateTime(2026, 11, 17, 8, 0, 0));
         TodayView tuesday = await host.Tasks.GetTodayAsync();
 
-        Assert.Empty(tuesday.Planned);
-        Assert.Equal(unfinished.Id, Assert.Single(tuesday.CarriedOver).Id);
+        Assert.Equal(unfinished.Id, Assert.Single(tuesday.Focus).Id);
         Assert.Empty(tuesday.CompletedToday);
     }
 
@@ -264,89 +267,90 @@ public class TaskServiceTests
         TimeZoneInfo eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
         using TestHost host = new(new DateTime(2026, 11, 16, 22, 0, 0), eastern);
 
-        WorkTask task = await host.Tasks.AddAsync(Details("Late task"), planForToday: true);
+        WorkTask task = await host.Tasks.AddAsync(Details("Late task"), lane: TaskLane.Focus);
         await host.Tasks.CompleteAsync(task.Id);
         TodayView today = await host.Tasks.GetTodayAsync();
 
-        Assert.Equal(new DateOnly(2026, 11, 16), task.PlannedFor);
         Assert.Equal(new DateOnly(2026, 11, 16), today.Date);
         Assert.Single(today.CompletedToday);
     }
 
     [Fact]
-    public async Task A_closed_task_cannot_be_planned_for_today()
+    public async Task A_closed_task_cannot_be_moved_between_lanes()
     {
         using TestHost host = new(Monday9am);
         WorkTask task = await host.Tasks.AddAsync(Details("Done already"));
         await host.Tasks.CompleteAsync(task.Id);
 
-        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.PlanForTodayAsync(task.Id));
+        await Assert.ThrowsAsync<DomainRuleException>(() => host.Tasks.MoveToLaneAsync(task.Id, TaskLane.Focus));
     }
 
     [Fact]
-    public async Task Planned_hours_count_an_unsized_task_at_the_assumed_size_and_say_how_much_is_assumed()
+    public async Task Focus_hours_count_an_unsized_task_at_the_assumed_size_and_say_how_much_is_assumed()
     {
         // Counting unsized work as nothing made the day look emptier than a suggested day did;
         // both pages must give the same answer to "how full is today".
         using TestHost host = new(Monday9am);
         await host.Settings.UpdateAsync(40, 0, null, 3);
-        await host.Tasks.AddAsync(Details("Two hours", hours: 2), planForToday: true);
-        await host.Tasks.AddAsync(Details("Unsized"), planForToday: true);
+        await host.Tasks.AddAsync(Details("Two hours", hours: 2), lane: TaskLane.Focus);
+        await host.Tasks.AddAsync(Details("Unsized"), lane: TaskLane.Focus);
         TodayView atTarget = await host.Tasks.GetTodayAsync();
 
-        await host.Tasks.AddAsync(Details("Another unsized"), planForToday: true);
+        await host.Tasks.AddAsync(Details("Another unsized"), lane: TaskLane.Focus);
         TodayView overTarget = await host.Tasks.GetTodayAsync();
 
-        Assert.Equal(3, atTarget.PlannedHours);
+        Assert.Equal(3, atTarget.FocusHours);
         Assert.Equal(1, atTarget.AssumedHours);
         Assert.Equal(1, atTarget.UnsizedCount);
         Assert.False(atTarget.IsOverTarget);
-        Assert.Equal(4, overTarget.PlannedHours);
+        Assert.Equal(4, overTarget.FocusHours);
         Assert.True(overTarget.IsOverTarget);
     }
 
     [Fact]
-    public async Task Today_and_a_suggested_day_agree_on_the_hours_already_planned()
+    public async Task Today_and_a_suggested_day_agree_on_the_hours_already_in_focus()
     {
         using TestHost host = new(Monday9am);
         await host.Settings.UpdateSuggestionSettingsAsync(70, 1.5, 3);
-        await host.Tasks.AddAsync(Details("Sized", hours: 2), planForToday: true);
-        await host.Tasks.AddAsync(Details("Unsized"), planForToday: true);
+        await host.Tasks.AddAsync(Details("Sized", hours: 2), lane: TaskLane.Focus);
+        await host.Tasks.AddAsync(Details("Unsized"), lane: TaskLane.Focus);
 
         TodayView today = await host.Tasks.GetTodayAsync();
         DayProposal proposal = await host.Suggestions.SuggestAsync(new SuggestionRequest(Array.Empty<int>(), null));
 
-        Assert.Equal(3.5, today.PlannedHours);
-        Assert.Equal(today.PlannedHours, proposal.AlreadyPlannedHours);
+        Assert.Equal(3.5, today.FocusHours);
+        Assert.Equal(today.FocusHours, proposal.AlreadyPlannedHours);
     }
 
     [Fact]
-    public async Task Today_lists_the_most_urgent_work_first()
+    public async Task Focus_lists_the_most_urgent_work_first()
     {
         using TestHost host = new(Monday9am);
-        await host.Tasks.AddAsync(Details("Low", TaskPriority.Low), planForToday: true);
-        await host.Tasks.AddAsync(Details("Critical", TaskPriority.Critical), planForToday: true);
-        await host.Tasks.AddAsync(Details("High", TaskPriority.High), planForToday: true);
+        await host.Tasks.AddAsync(Details("Low", TaskPriority.Low), lane: TaskLane.Focus);
+        await host.Tasks.AddAsync(Details("Critical", TaskPriority.Critical), lane: TaskLane.Focus);
+        await host.Tasks.AddAsync(Details("High", TaskPriority.High), lane: TaskLane.Focus);
 
         TodayView today = await host.Tasks.GetTodayAsync();
 
-        Assert.Equal(new[] { "Critical", "High", "Low" }, today.Planned.Select(t => t.Title));
+        Assert.Equal(new[] { "Critical", "High", "Low" }, today.Focus.Select(t => t.Title));
     }
 
     [Fact]
-    public async Task An_interruption_needs_no_input_and_lands_in_today_marked_as_an_interruption()
+    public async Task An_interruption_needs_no_input_and_lands_in_the_inbox_marked_as_an_interruption()
     {
         // One click is the whole budget; the source is what the interruption-frequency report will count.
         using TestHost host = new(new DateTime(2026, 11, 16, 14, 32, 0));
 
         WorkTask interruption = await host.Tasks.AddInterruptionAsync();
+        WorkTask urgent = await host.Tasks.AddInterruptionAsync(new TaskDetails("Right now", null, TaskPriority.High, null, null), TaskLane.Focus);
 
         Assert.Equal(TaskSource.Interruption, interruption.Source);
-        Assert.Equal(new DateOnly(2026, 11, 16), interruption.PlannedFor);
+        Assert.Equal(TaskLane.Inbox, interruption.Lane);
         Assert.Equal(new DateTime(2026, 11, 16, 14, 32, 0, DateTimeKind.Utc), interruption.CreatedAtUtc);
         Assert.Equal("Interruption at 14:32", interruption.Title);
         TodayView today = await host.Tasks.GetTodayAsync();
-        Assert.Contains(today.Planned, t => t.Id == interruption.Id);
+        Assert.Contains(today.Inbox, t => t.Id == interruption.Id);
+        Assert.Contains(today.Focus, t => t.Id == urgent.Id);
     }
 
     [Fact]

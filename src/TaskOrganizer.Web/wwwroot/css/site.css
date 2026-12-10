@@ -81,3 +81,8 @@ details.project-group > summary { cursor: pointer; }
 /* While a button's post is on its way, show it and keep further clicks from being lost in the reload. */
 body.submitting { cursor: progress; }
 body.submitting main button, body.submitting .capture-bar button { pointer-events: none; opacity: .65; }
+
+/* Lanes: the lane label on each row, and On deck folded away with its count showing. */
+.lane-label.lane-inbox { color: #0d6efd; }
+.lane-label.lane-focus { color: #198754; font-weight: 600; }
+#on-deck > summary { cursor: pointer; }

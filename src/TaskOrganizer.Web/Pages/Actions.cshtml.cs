@@ -16,12 +16,14 @@ public class ActionsModel : ActionPageModel
     private readonly TaskService _tasks;
     private readonly TimeLogService _timeLog;
     private readonly ReferenceImportService _references;
+    private readonly ExternalTaskService _external;
 
-    public ActionsModel(TaskService tasks, TimeLogService timeLog, ReferenceImportService references)
+    public ActionsModel(TaskService tasks, TimeLogService timeLog, ReferenceImportService references, ExternalTaskService external)
     {
         _tasks = tasks;
         _timeLog = timeLog;
         _references = references;
+        _external = external;
     }
 
     [BindProperty]
@@ -33,36 +35,61 @@ public class ActionsModel : ActionPageModel
     /// Quick-add. Unlike the other actions, a rejected submission is reported beside the
     /// quick-add box with the typed values put back, so nothing has to be entered twice.
     /// </summary>
-    public Task<IActionResult> OnPostAddAsync(string? title, int? projectId, TaskPriority priority, DateOnly? dueDate, double? estimateHours, bool planForToday)
+    /// <summary>
+    /// Quick-add. New tasks land in the Inbox, or in Focus with "focus" ticked. A Slack message link
+    /// in the title makes it a Slack task linked to that message (the rest of the text is the title),
+    /// sharing the capture's key so the hourly capture never adds it again.
+    /// </summary>
+    public Task<IActionResult> OnPostAddAsync(string? title, int? projectId, TaskPriority priority, DateOnly? dueDate, double? estimateHours, bool toFocus)
     {
-        TaskDetails details = new(title, projectId, priority == 0 ? TaskPriority.Medium : priority, dueDate, estimateHours);
+        TaskPriority chosenPriority = priority == 0 ? TaskPriority.Medium : priority;
+        TaskLane lane = toFocus ? TaskLane.Focus : TaskLane.Inbox;
         return AddFromQuickAddAsync(async () =>
         {
-            WorkTask task = await _tasks.AddAsync(details, TaskSource.Manual, planForToday);
-            return $"Added: {task.Title}";
+            List<SlackLink> slackLinks = SlackLink.FindAll(title);
+            if (slackLinks.Count > 1)
+            {
+                throw new DomainRuleException("Paste one Slack link at a time here, or several into the Jira / PR / Slack box.");
+            }
+
+            if (slackLinks.Count == 1)
+            {
+                SlackLink link = slackLinks[0];
+                string typedTitle = SlackLink.Remove(title);
+                ExternalItem item = new(link.Key, typedTitle.Length > 0 ? typedTitle : link.PlaceholderTitle, link.Url, TaskSource.Slack, projectId, dueDate, chosenPriority, estimateHours) { ToFocus = toFocus };
+                ExternalAddResult result = await _external.AddOrGetAsync(item);
+                return result.Created
+                    ? $"Added to {LaneName(result.Task.Lane)}: {result.Task.Title}"
+                    : $"That Slack message is already a task ({TextFormat.Status(result.Task.Status)}{(result.MovedToFocus ? ", now in Focus" : "")}): {result.Task.Title}";
+            }
+
+            WorkTask task = await _tasks.AddAsync(new TaskDetails(title, projectId, chosenPriority, dueDate, estimateHours), TaskSource.Manual, lane);
+            return $"Added to {LaneName(task.Lane)}: {task.Title}";
         });
     }
 
-    /// <summary>The Interruption button in the quick-add form: uses whatever was typed, always planned for today.</summary>
-    public Task<IActionResult> OnPostInterruptAsync(string? title, int? projectId, TaskPriority priority, DateOnly? dueDate, double? estimateHours)
+    /// <summary>The Interruption button in the quick-add form: uses whatever was typed; lands in the Inbox, or Focus with "focus" ticked.</summary>
+    public Task<IActionResult> OnPostInterruptAsync(string? title, int? projectId, TaskPriority priority, DateOnly? dueDate, double? estimateHours, bool toFocus)
     {
         TaskDetails details = new(title, projectId, priority == 0 ? TaskPriority.Medium : priority, dueDate, estimateHours);
         return AddFromQuickAddAsync(async () =>
         {
-            WorkTask task = await _tasks.AddInterruptionAsync(details);
+            WorkTask task = await _tasks.AddInterruptionAsync(details, toFocus ? TaskLane.Focus : TaskLane.Inbox);
             return string.IsNullOrWhiteSpace(title)
-                ? $"{task.Title} logged and added to Today. Rename it when you have a moment."
-                : $"Interruption logged and added to Today: {task.Title}";
+                ? $"{task.Title} logged in {LaneName(task.Lane)}. Rename it when you have a moment."
+                : $"Interruption logged in {LaneName(task.Lane)}: {task.Title}";
         });
     }
 
-    /// <summary>The "Jira key or PR number" box: each reference typed becomes a task, or says why not.</summary>
-    public async Task<IActionResult> OnPostFetchAsync(string? reference, bool planForToday)
+    private static string LaneName(TaskLane lane) => lane == TaskLane.Inbox ? "the Inbox" : Display.Lane(lane);
+
+    /// <summary>The "Jira key, PR number or Slack link" box: each reference typed becomes a task, or says why not.</summary>
+    public async Task<IActionResult> OnPostFetchAsync(string? reference, bool toFocus)
     {
         List<ReferenceOutcome> outcomes = new();
         bool ran = await TryRunAsync(async () =>
         {
-            outcomes = await _references.ImportAsync(reference, planForToday);
+            outcomes = await _references.ImportAsync(reference, toFocus);
             return null;
         });
 
@@ -128,7 +155,7 @@ public class ActionsModel : ActionPageModel
 
     public Task<IActionResult> OnPostDoneForTodayAsync(int id) => RunAsync(() => _tasks.MarkDoneForTodayAsync(id));
 
-    public Task<IActionResult> OnPostReopenForTodayAsync(int id) => RunAsync(() => _tasks.ReopenForTodayAsync(id));
+    public Task<IActionResult> OnPostReopenToFocusAsync(int id) => RunAsync(() => _tasks.ReopenToFocusAsync(id));
 
     public Task<IActionResult> OnPostHoldAsync(int id, string? reason, DateOnly? checkBackOn, bool rememberReason)
     {
@@ -152,9 +179,13 @@ public class ActionsModel : ActionPageModel
         });
     }
 
-    public Task<IActionResult> OnPostPlanTodayAsync(int id) => RunAsync(() => _tasks.PlanForTodayAsync(id));
+    public Task<IActionResult> OnPostMoveToAsync(int id, TaskLane lane) => RunAsync(() => _tasks.MoveToLaneAsync(id, lane));
 
     public Task<IActionResult> OnPostToBacklogAsync(int id) => RunAsync(() => _tasks.ReturnToBacklogAsync(id));
+
+    public Task<IActionResult> OnPostPinNextAsync(int id) => RunAsync(() => _tasks.PinNextAsync(id));
+
+    public Task<IActionResult> OnPostUnpinAsync(int id) => RunAsync(() => _tasks.UnpinAsync(id));
 
     public Task<IActionResult> OnPostClockInAsync() => RunAsync(() => _timeLog.ClockInAsync());
 

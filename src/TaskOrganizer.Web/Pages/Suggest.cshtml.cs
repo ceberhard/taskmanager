@@ -75,7 +75,7 @@ public class SuggestModel : ActionPageModel
             async () =>
             {
                 int planned = await _suggestions.AcceptAsync(new AcceptRequest(taskIds, suggestedIds, Focus, Hours));
-                return planned == 1 ? "1 task planned for today." : $"{planned} tasks planned for today.";
+                return planned == 1 ? "1 task moved into Focus." : $"{planned} tasks moved into Focus.";
             },
             "Nothing was planned. The selection could not be read.");
 

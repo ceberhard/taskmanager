@@ -10,18 +10,27 @@ public record TaskDetails(string? Title, int? ProjectId, TaskPriority Priority, 
 /// UnsizedCount tasks with no size. TargetHours is the hours entered for today's accepted
 /// suggestion when there is one (IsTargetFromDayPlan), otherwise the daily plan target.
 /// </summary>
+/// <summary>
+/// Today's working view: the Inbox to sort, Focus (what is being worked on now) and On deck
+/// (next up), plus the review sections. FocusHours counts Focus work at its size, with unsized
+/// tasks at the assumed size.
+/// </summary>
 public record TodayView(
     DateOnly Date,
-    IReadOnlyList<WorkTask> Planned,
-    IReadOnlyList<WorkTask> CarriedOver,
+    IReadOnlyList<WorkTask> Inbox,
+    IReadOnlyList<WorkTask> Focus,
+    IReadOnlyList<WorkTask> OnDeck,
     IReadOnlyList<WorkTask> CompletedToday,
-    double PlannedHours,
+    double FocusHours,
     int UnsizedCount,
     double AssumedHours,
     double TargetHours,
     bool IsTargetFromDayPlan)
 {
-    public bool IsOverTarget => HoursRules.Exceeds(PlannedHours, TargetHours);
+    public bool IsOverTarget => HoursRules.Exceeds(FocusHours, TargetHours);
+
+    /// <summary>How many On deck tasks are pinned next.</summary>
+    public int PinnedCount { get; init; }
 
     /// <summary>Marked done for today, today. Still on show, with a finished look.</summary>
     public IReadOnlyList<WorkTask> DoneForToday { get; init; } = Array.Empty<WorkTask>();
@@ -32,7 +41,7 @@ public record TodayView(
     /// <summary>On hold with a check-back day that has arrived, earliest first.</summary>
     public IReadOnlyList<WorkTask> FollowUps { get; init; } = Array.Empty<WorkTask>();
 
-    /// <summary>On hold, part of a day's plan, and not yet due for follow-up.</summary>
+    /// <summary>On hold in the Inbox, Focus or On deck, and not yet due for follow-up.</summary>
     public IReadOnlyList<WorkTask> OnHold { get; init; } = Array.Empty<WorkTask>();
 
     /// <summary>How many tasks are in progress at once, across every project and day.</summary>
@@ -56,8 +65,11 @@ public record BacklogView(IReadOnlyList<ProjectBacklog> Groups, PriorityCounts O
 /// <summary>
 /// Which slice of the backlog to show. An empty list means "no restriction" for that dimension.
 /// </summary>
-public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollection<TaskPriority> Priorities, IReadOnlyCollection<WorkTaskStatus>? Statuses = null, string? TitleContains = null)
+public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollection<TaskPriority> Priorities, IReadOnlyCollection<WorkTaskStatus>? Statuses = null, string? TitleContains = null,
+    IReadOnlyCollection<TaskLane>? Lanes = null)
 {
+    private IReadOnlyCollection<TaskLane> LaneList => Lanes ?? Array.Empty<TaskLane>();
+
     private string SearchText => (TitleContains ?? string.Empty).Trim();
 
     private IReadOnlyCollection<WorkTaskStatus> StatusList => Statuses ?? Array.Empty<WorkTaskStatus>();
@@ -67,7 +79,7 @@ public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollec
 
     public static readonly BacklogFilter None = new(Array.Empty<int>(), Array.Empty<TaskPriority>());
 
-    public bool IsActive => ProjectIds.Count > 0 || Priorities.Count > 0 || StatusList.Count > 0 || SearchText.Length > 0;
+    public bool IsActive => ProjectIds.Count > 0 || Priorities.Count > 0 || StatusList.Count > 0 || SearchText.Length > 0 || LaneList.Count > 0;
 
     public bool IncludesProject(int? projectId) => ProjectIds.Count == 0 || ProjectIds.Contains(projectId ?? UnfiledProjectId);
 
@@ -76,6 +88,7 @@ public record BacklogFilter(IReadOnlyCollection<int> ProjectIds, IReadOnlyCollec
         return IncludesProject(task.ProjectId)
             && (Priorities.Count == 0 || Priorities.Contains(task.Priority))
             && (StatusList.Count == 0 || StatusList.Contains(task.Status))
+            && (LaneList.Count == 0 || LaneList.Contains(task.Lane))
             && (SearchText.Length == 0 || task.Title.Contains(SearchText, StringComparison.OrdinalIgnoreCase));
     }
 }

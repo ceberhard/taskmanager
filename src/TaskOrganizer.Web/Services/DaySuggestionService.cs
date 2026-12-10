@@ -113,7 +113,7 @@ public class DaySuggestionService
         HashSet<int> suggested = request.SuggestedTaskIds.ToHashSet();
 
         await using IDbContextTransaction transaction = await _db.Database.BeginTransactionAsync();
-        int planned = await _tasks.PlanManyForTodayAsync(accepted);
+        int planned = await _tasks.MoveManyToFocusAsync(accepted);
         _db.DayPlans.Add(new DayPlan
         {
             Date = _clock.Today,
@@ -164,8 +164,10 @@ public class DaySuggestionService
             .ToListAsync();
 
         Rules rules = new(today, settings, request.FocusProjectIds);
-        List<WorkTask> alreadyPlanned = openTasks.Where(t => t.PlannedFor == today).ToList();
-        List<WorkTask> candidates = TaskOrdering.ForWork(openTasks.Where(t => t.PlannedFor != today));
+        // Focus is what the day already holds. Suggestions come from On deck and the backlog; the
+        // Inbox is left for sorting first.
+        List<WorkTask> alreadyPlanned = openTasks.Where(t => t.Lane == TaskLane.Focus).ToList();
+        List<WorkTask> candidates = TaskOrdering.ForWork(openTasks.Where(t => t.Lane is TaskLane.OnDeck or TaskLane.Backlog));
         double alreadyPlannedHours = alreadyPlanned.Sum(rules.HoursFor);
 
         List<SuggestedTask> suggested = new();
@@ -209,6 +211,7 @@ public class DaySuggestionService
         List<WorkTask> ranked = candidates
             .Where(t => !chosen.Contains(t.Id))
             .OrderBy(rules.Rank)
+            .ThenBy(t => t.Lane == TaskLane.OnDeck ? 0 : 1)
             .ThenBy(t => t.DueDate ?? DateOnly.MaxValue)
             .ThenBy(t => t.CreatedAtUtc)
             .ToList();
@@ -369,7 +372,7 @@ public class DaySuggestionService
 
         /// <summary>
         /// Order among must-include tasks, most pressing first: Critical, overdue, due today,
-        /// already in progress, then work only carried over. Ties keep the usual work order.
+        /// already in progress, then work only pinned next. Ties keep the usual work order.
         /// </summary>
         public int MustIncludeRank(WorkTask task)
         {
@@ -390,9 +393,9 @@ public class DaySuggestionService
         public string? MustIncludeReason(WorkTask task)
         {
             List<string> reasons = new();
-            if (task.PlannedFor is DateOnly plannedFor && plannedFor < _today)
+            if (task.Lane == TaskLane.OnDeck && task.PinnedNextAtUtc is not null)
             {
-                reasons.Add($"carried over from {plannedFor.ToString(DateFormat)}");
+                reasons.Add("pinned next on deck");
             }
 
             if (task.Status == WorkTaskStatus.InProgress)
@@ -436,6 +439,11 @@ public class DaySuggestionService
             }
 
             reasons.Add(task.Priority == TaskPriority.VeryHigh ? "Very High priority" : $"{task.Priority} priority");
+            if (task.Lane == TaskLane.OnDeck)
+            {
+                reasons.Add("on deck");
+            }
+
             if (IsDueSoon(task))
             {
                 reasons.Add($"due {task.DueDate!.Value.ToString(DateFormat)}");
