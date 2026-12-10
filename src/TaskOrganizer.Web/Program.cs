@@ -27,6 +27,7 @@ builder.Services.AddScoped<TimeLogImporter>();
 builder.Services.AddScoped<DaySuggestionService>();
 builder.Services.AddScoped<HoldReasonService>();
 builder.Services.AddScoped<ExternalTaskService>();
+builder.Services.AddScoped<WeeklyReportService>();
 
 // Integrations. Tokens live in the credential folder outside the repository, never in the database.
 builder.Services.Configure<CredentialOptions>(builder.Configuration.GetSection(CredentialOptions.SectionName));

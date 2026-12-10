@@ -757,4 +757,48 @@ public class PageTests
         Assert.Contains("name=\"Title\" value=\"iterable\"", html);
         Assert.Contains("showing 1 of 2 open", html);
     }
+
+    [Fact]
+    public async Task Hours_can_be_logged_without_times_from_the_page_and_corrected_there()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        string today = factory.Today.ToString("yyyy-MM-dd");
+
+        await PostFormAsync(client, "/", "/Actions?handler=HoursAdd", new[] { Field("date", today), Field("hours", "2"), Field("kind", "Sick"), Field("returnUrl", "/") });
+        int id = await factory.WithServicesAsync(services => services.GetRequiredService<AppDbContext>().TimeEntries.Select(e => e.Id).SingleAsync());
+        HttpResponseMessage corrected = await PostFormAsync(client, "/", "/Actions?handler=HoursUpdate", new[] { Field("id", id.ToString()), Field("hours", "2.5"), Field("kind", "Sick"), Field("returnUrl", "/") });
+        string html = await corrected.Content.ReadAsStringAsync();
+
+        Assert.Contains("Time today: <span data-live-time=\"today\">2.5 h</span>", html);
+        Assert.Contains("hours, no times", html);
+        Assert.DoesNotContain("handler=TimeReopen", html);
+    }
+
+    [Fact]
+    public async Task The_report_page_shows_the_weeks_figures_charts_and_their_tables()
+    {
+        using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        await AddTaskAsync(factory, "Something to do");
+        await factory.WithServicesAsync(async services =>
+        {
+            await services.GetRequiredService<TimeLogService>().AddHoursAsync(factory.Today, 6);
+            return true;
+        });
+
+        string html = WebUtility.HtmlDecode(await client.GetStringAsync("/Report"));
+        string tenWeeks = await client.GetStringAsync("/Report?range=10");
+        string bogusRange = await client.GetStringAsync("/Report?range=999");
+
+        Assert.Contains("(this week)", html);
+        Assert.Contains("Hours logged", html);
+        Assert.Contains("6 h", html);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "<svg class=\"report-chart\"").Count);
+        Assert.Contains("id=\"hours-table\"", html);
+        Assert.Contains("id=\"flow-table\"", html);
+        Assert.Contains("Week of ", html);
+        Assert.Equal(10, System.Text.RegularExpressions.Regex.Matches(tenWeeks.Split("id=\"hours-table\"")[1].Split("</table>")[0], "<tr><td>").Count);
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(bogusRange.Split("id=\"hours-table\"")[1].Split("</table>")[0], "<tr><td>").Count);
+    }
 }

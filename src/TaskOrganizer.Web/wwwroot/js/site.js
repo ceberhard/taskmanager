@@ -44,7 +44,9 @@ document.addEventListener('keydown', function (event) {
 // In Edge's installed-app window a navigating form post opens a new blank window; this avoids it everywhere.
 // The server answers a background post with "204 + X-Redirect-To" instead of a redirect (BackgroundSubmit.cs).
 (function () {
-    const busy = new WeakSet();
+    // One click at a time: while a post is on its way and the page reloads, further clicks would be
+    // lost in the reload, so the page shows it is busy and ignores them instead.
+    let pending = false;
 
     document.addEventListener('submit', function (event) {
         const form = event.target;
@@ -55,10 +57,11 @@ document.addEventListener('keydown', function (event) {
         }
 
         event.preventDefault();
-        if (busy.has(form)) {
-            return; // A second click while the first is still on its way.
+        if (pending) {
+            return;
         }
-        busy.add(form);
+        pending = true;
+        document.body.classList.add('submitting');
 
         const action = submitter && submitter.hasAttribute('formaction') ? submitter.formAction : form.action;
         fetch(action, {
@@ -81,7 +84,8 @@ document.addEventListener('keydown', function (event) {
             });
         }).catch(function () {
             // Network trouble: fall back to an ordinary submit so the click is not lost.
-            busy.delete(form);
+            pending = false;
+            document.body.classList.remove('submitting');
             form.setAttribute('data-native-submit', '');
             form.requestSubmit(submitter || undefined);
         });

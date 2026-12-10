@@ -1,0 +1,34 @@
+@model (ReportChart Chart, string Title, string Description, string? ReferenceLabel)
+@{
+    ReportChart chart = Model.Chart;
+}
+<svg class="report-chart" viewBox="0 0 @ReportChart.Width @ReportChart.Height" role="img" aria-label="@Model.Title. @Model.Description" preserveAspectRatio="xMidYMid meet">
+    @foreach (ChartTick tick in chart.Ticks)
+    {
+        <line x1="@ReportChart.Left" x2="@(ReportChart.Width - ReportChart.Right)" y1="@ReportChart.Number(tick.Y)" y2="@ReportChart.Number(tick.Y)" class="grid" />
+        @:<text x="@(ReportChart.Left - 6)" y="@ReportChart.Number(tick.Y + 4)" class="axis" text-anchor="end">@tick.Label</text>
+    }
+    @foreach (ChartBar bar in chart.Bars)
+    {
+        <g class="bar series-@bar.Series.Replace(" ", "-") @(bar.IsSelected ? "selected" : "")">
+            <title>@bar.Tooltip</title>
+            @* A hit area larger than the bar, so short bars are easy to hover. *@
+            <rect x="@ReportChart.Number(bar.X - 2)" y="@ReportChart.Top" width="@ReportChart.Number(bar.Width + 4)" height="@ReportChart.Number(chart.Baseline - ReportChart.Top)" class="hit" />
+            <path d="@ReportChart.BarPath(bar)" />
+            @if (bar.IsSelected)
+            {
+                @:<text x="@ReportChart.Number(bar.X + bar.Width / 2)" y="@ReportChart.Number(bar.Y - 5)" class="value" text-anchor="middle">@bar.Label</text>
+            }
+        </g>
+    }
+    @if (chart.ReferenceY is double referenceY)
+    {
+        <line x1="@ReportChart.Left" x2="@(ReportChart.Width - ReportChart.Right)" y1="@ReportChart.Number(referenceY)" y2="@ReportChart.Number(referenceY)" class="reference" />
+        @:<text x="@(ReportChart.Width - ReportChart.Right)" y="@ReportChart.Number(referenceY - 5)" class="axis" text-anchor="end">@Model.ReferenceLabel</text>
+    }
+    <line x1="@ReportChart.Left" x2="@(ReportChart.Width - ReportChart.Right)" y1="@chart.Baseline" y2="@chart.Baseline" class="baseline" />
+    @foreach (ChartCategory category in chart.Categories)
+    {
+        @:<text x="@ReportChart.Number(category.X)" y="@(ReportChart.Height - 10)" class="axis" text-anchor="middle">@category.Label</text>
+    }
+</svg>

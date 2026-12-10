@@ -416,7 +416,9 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await page.GotoAsync("/");
         foreach (string title in new[] { "Really finished", "Not finished after all", "Pick up later" })
         {
+            // Each click reloads the page; wait for its result before the next, as a person would.
             await session.TaskRow(title).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Done for today" }).ClickAsync();
+            await Expect(page.Locator("#done-for-today li.task-row", new PageLocatorOptions { HasText = title })).ToBeVisibleAsync();
         }
 
         ILocator doneForToday = page.Locator("#done-for-today li.task-row");
@@ -433,7 +435,9 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         await Expect(review).ToHaveCountAsync(3);
 
         await review.Filter(new LocatorFilterOptions { HasText = "Really finished" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Done", Exact = true }).ClickAsync();
+        await Expect(review).ToHaveCountAsync(2);
         await review.Filter(new LocatorFilterOptions { HasText = "Not finished after all" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Re-open for today" }).ClickAsync();
+        await Expect(review).ToHaveCountAsync(1);
         await review.Filter(new LocatorFilterOptions { HasText = "Pick up later" }).GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Backlog" }).ClickAsync();
 
         await Expect(page.Locator("#awaiting-review")).ToHaveCountAsync(0);
@@ -642,5 +646,30 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         Assert.Empty(navigatingPosts);
         Assert.EndsWith("/Backlog", page.Url);
         Assert.Equal(3, (await SavedTasksAsync(session)).Count);
+    }
+
+    [Fact]
+    public async Task A_second_click_while_the_first_is_still_being_processed_is_ignored_rather_than_half_done()
+    {
+        // Two quick clicks used to race the page reload; now the page is visibly busy and only the first click counts.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        IPage page = session.Page;
+        await AddTaskAsync(session, "First task");
+        await AddTaskAsync(session, "Second task");
+        await page.GotoAsync("/Backlog");
+        await page.RouteAsync("**/Actions?handler=PlanToday", async route =>
+        {
+            await Task.Delay(1500);
+            await route.ContinueAsync();
+        });
+
+        await session.TaskRow("First task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync();
+        await Expect(page.Locator("body.submitting")).ToHaveCountAsync(1);
+        await session.TaskRow("Second task").GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Today", Exact = true }).ClickAsync(new LocatorClickOptions { Force = true });
+        await Expect(session.TaskRow("First task")).ToContainTextAsync("planned today", new LocatorAssertionsToContainTextOptions { Timeout = 10000 });
+
+        List<WorkTask> saved = await SavedTasksAsync(session);
+        Assert.NotNull(saved.Single(t => t.Title == "First task").PlannedFor);
+        Assert.Null(saved.Single(t => t.Title == "Second task").PlannedFor);
     }
 }

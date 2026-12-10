@@ -1,0 +1,102 @@
+@page
+@model ReportModel
+@{
+    ViewData["Title"] = "Report";
+    WeekReport report = Model.Report;
+    WeekSummary time = report.Time;
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+    <h1 class="h3 mb-0">Week of @report.WeekStart.ToString("d MMMM yyyy") @(Model.IsCurrentWeek ? "(this week)" : "")</h1>
+    <div class="d-flex flex-wrap gap-2">
+        <div class="btn-group">
+            <a class="btn btn-sm btn-outline-secondary" href="@Model.WeekLink(report.WeekStart.AddDays(-7))">&laquo; Previous</a>
+            <a class="btn btn-sm btn-outline-secondary" href="@Url.Page("/Report", new { range = Model.Range })">This week</a>
+            <a class="btn btn-sm btn-outline-secondary" href="@Model.WeekLink(report.WeekStart.AddDays(7))">Next &raquo;</a>
+        </div>
+        <div class="btn-group" role="group" aria-label="Weeks shown in the charts">
+            @foreach (int range in ReportModel.RangeChoices)
+            {
+                <a class="btn btn-sm @(range == Model.Range ? "btn-secondary" : "btn-outline-secondary")" href="@Model.RangeLink(range)">@range weeks</a>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="row g-2 mb-4" id="report-tiles">
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Hours logged</div><div class="stat-value">@Display.Hours(time.WeeklyTotalHours)</div><div class="stat-note">of @Display.Hours(time.WeeklyGoalHours) goal</div></div></div>
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Carry-over</div><div class="stat-value">@Display.SignedHours(report.CarryOutHours)</div><div class="stat-note">came in at @Display.SignedHours(time.RolloverInHours)</div></div></div>
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Tasks completed</div><div class="stat-value">@report.Completed.Count</div><div class="stat-note">@report.Dropped.Count dropped</div></div></div>
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Tasks added</div><div class="stat-value">@report.Added.Count</div><div class="stat-note">@report.Interruptions interruption@(report.Interruptions == 1 ? "" : "s")</div></div></div>
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Net change</div><div class="stat-value">@(report.NetChange > 0 ? "+" : "")@report.NetChange</div><div class="stat-note">@(report.NetChange >= 0 ? "pile shrank or held" : "pile grew")</div></div></div>
+    <div class="col-6 col-md-4 col-lg-2"><div class="stat-tile"><div class="stat-label">Open at week end</div><div class="stat-value">@report.OpenAtEnd</div><div class="stat-note">tasks not finished</div></div></div>
+</div>
+
+<p class="small text-muted">
+    Hours by type:
+    @foreach (TimeEntryKind kind in Display.TimeEntryKinds)
+    {
+        <span class="me-2">@Display.Kind(kind) @Display.Hours(time.HoursFor(kind))</span>
+    }
+</p>
+
+<section class="mb-4">
+    <h2 class="h6">Hours logged per week, last @Model.Range weeks <span class="fw-normal text-muted small">· dashed line: @Display.Hours(time.WeeklyGoalHours) goal</span></h2>
+    <partial name="_ReportBars" model="Model.HoursChartView" />
+    <details class="small"><summary>Show as a table</summary>
+        <table class="table table-sm w-auto mt-1" id="hours-table">
+            <thead><tr><th>Week of</th><th class="text-end">Hours logged</th><th class="text-end">Goal</th></tr></thead>
+            <tbody>
+                @foreach (WeekTrend week in Model.Trend)
+                {
+                    <tr><td>@week.WeekStart.ToString("d MMM yyyy")</td><td class="text-end">@Display.Hours(week.HoursLogged)</td><td class="text-end">@Display.Hours(week.GoalHours)</td></tr>
+                }
+            </tbody>
+        </table>
+    </details>
+</section>
+
+<section class="mb-4">
+    <h2 class="h6">Tasks added and completed per week, last @Model.Range weeks</h2>
+    <div class="chart-legend small mb-1" aria-hidden="true">
+        <span><span class="swatch series-added"></span> added</span>
+        <span><span class="swatch series-completed"></span> completed</span>
+    </div>
+    <partial name="_ReportBars" model="Model.FlowChartView" />
+    <details class="small"><summary>Show as a table</summary>
+        <table class="table table-sm w-auto mt-1" id="flow-table">
+            <thead><tr><th>Week of</th><th class="text-end">Added</th><th class="text-end">Completed</th><th class="text-end">Open at week end</th></tr></thead>
+            <tbody>
+                @foreach (WeekTrend week in Model.Trend)
+                {
+                    <tr><td>@week.WeekStart.ToString("d MMM yyyy")</td><td class="text-end">@week.Added</td><td class="text-end">@week.Completed</td><td class="text-end">@week.OpenAtEnd</td></tr>
+                }
+            </tbody>
+        </table>
+    </details>
+</section>
+
+<div class="row g-4">
+    <section class="col-lg-6" id="completed-list">
+        <h2 class="h6">Completed this week (@report.Completed.Count)</h2>
+        @if (report.Completed.Count == 0)
+        {
+            <p class="small text-muted">Nothing completed this week.</p>
+        }
+        <ul class="small ps-3">
+            @foreach (WorkTask task in report.Completed)
+            {
+                <li>@task.Title <span class="text-muted">· @(task.Project?.Name ?? "Unfiled")@(task.EstimateHours is double hours ? " · " + Display.Hours(hours) : "")</span></li>
+            }
+        </ul>
+    </section>
+    <section class="col-lg-6">
+        <h2 class="h6">Added this week, by source</h2>
+        <ul class="small ps-3">
+            @foreach (IGrouping<TaskSource, WorkTask> group in report.Added.GroupBy(t => t.Source).OrderByDescending(g => g.Count()))
+            {
+                <li>@Display.Source(group.Key): @group.Count()</li>
+            }
+        </ul>
+    </section>
+</div>

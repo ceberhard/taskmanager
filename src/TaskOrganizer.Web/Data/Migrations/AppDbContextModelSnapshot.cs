@@ -310,6 +310,9 @@ namespace TaskOrganizer.Web.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("LoggedHours")
+                        .HasColumnType("REAL");
+
                     b.Property<TimeOnly>("StartTime")
                         .HasColumnType("TEXT");
 

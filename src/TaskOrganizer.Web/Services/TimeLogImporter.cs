@@ -52,7 +52,7 @@ public class TimeLogImporter
         int skipped = 0;
         foreach (ParsedSpan span in spans)
         {
-            bool alreadyThere = await _db.TimeEntries.AnyAsync(e => e.Date == span.Date && e.StartTime == span.Start);
+            bool alreadyThere = await _db.TimeEntries.AnyAsync(e => e.Date == span.Date && e.StartTime == span.Start && e.LoggedHours == null);
             if (alreadyThere)
             {
                 skipped++;

@@ -1,5 +1,23 @@
 @model DayTimeEntriesModel
-@foreach (TimeEntry entry in Model.Day.Entries)
+@foreach (TimeEntry entry in Model.Day.Entries.Where(e => e.IsHoursOnly))
+{
+    @* Time logged as a number of hours: no start or end, just how many hours and of what kind. *@
+    <form method="post" asp-page="/Actions" asp-page-handler="HoursUpdate" class="d-flex flex-wrap gap-2 align-items-center mb-1 time-entry hours-only @Display.KindCss(entry.Kind)">
+        <input type="hidden" name="id" value="@entry.Id" />
+        <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+        <input type="number" name="hours" value="@Display.NumberInput(entry.LoggedHours)" min="0.25" max="24" step="0.25" class="form-control form-control-sm hours-input" required aria-label="Hours" />
+        <span class="small text-muted hours-only-note">hours, no times</span>
+        <partial name="_TimeEntryKindSelect" model="entry.Kind" />
+        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "text-bg-light border" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
+        @if (entry.Kind != TimeEntryKind.Work)
+        {
+            <span class="badge kind-badge @Display.KindCss(entry.Kind)">@Display.Kind(entry.Kind)</span>
+        }
+        <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
+        <button type="submit" asp-page="/Actions" asp-page-handler="TimeDelete" class="btn btn-sm btn-outline-danger" formnovalidate>Delete</button>
+    </form>
+}
+@foreach (TimeEntry entry in Model.Day.Entries.Where(e => !e.IsHoursOnly))
 {
     <form method="post" class="d-flex flex-wrap gap-2 align-items-center mb-1 time-entry @Display.KindCss(entry.Kind)">
         <input type="hidden" name="id" value="@entry.Id" />
@@ -34,4 +52,13 @@
     <input type="time" name="end" class="form-control form-control-sm time-input" aria-label="End" />
     <partial name="_TimeEntryKindSelect" model="TimeEntryKind.Work" />
     <button type="submit" class="btn btn-sm btn-outline-secondary">Log time</button>
+</form>
+<form method="post" asp-page="/Actions" asp-page-handler="HoursAdd" class="d-flex flex-wrap gap-2 align-items-center mt-1 log-hours">
+    <input type="hidden" name="date" value="@Display.DateInput(Model.Day.Date)" />
+    <input type="hidden" name="returnUrl" value="@Model.ReturnUrl" />
+    <span class="small text-muted">or</span>
+    <input type="number" name="hours" min="0.25" max="24" step="0.25" class="form-control form-control-sm hours-input" required placeholder="hrs" aria-label="Hours to log without times" />
+    <span class="small text-muted">hours</span>
+    <partial name="_TimeEntryKindSelect" model="TimeEntryKind.Work" />
+    <button type="submit" class="btn btn-sm btn-outline-secondary">Log hours</button>
 </form>

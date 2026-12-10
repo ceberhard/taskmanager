@@ -58,6 +58,7 @@ public sealed class TestHost : IDisposable
         TimeImporter = new TimeLogImporter(Db, TimeLog);
         Suggestions = new DaySuggestionService(Db, Clock, Settings, Tasks);
         HoldReasons = new HoldReasonService(Db);
+        Reports = new WeeklyReportService(Db, Clock, TimeLog);
 
         // Integrations: fake servers and a throwaway credential folder, never the real ones.
         CredentialFolder = Path.Combine(Path.GetTempPath(), "taskorganizer-credentials-" + Guid.NewGuid().ToString("N"));
@@ -78,6 +79,7 @@ public sealed class TestHost : IDisposable
     public TimeLogImporter TimeImporter { get; }
     public DaySuggestionService Suggestions { get; }
     public HoldReasonService HoldReasons { get; }
+    public WeeklyReportService Reports { get; }
     public FakeHttpHandler JiraServer { get; } = new();
     public FakeHttpHandler AzureDevOpsServer { get; } = new();
     public string CredentialFolder { get; }

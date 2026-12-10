@@ -137,13 +137,69 @@ public class TimeLogService
             return null;
         }
 
-        return entries.OrderByDescending(e => e.EndTime).ThenByDescending(e => e.Id).FirstOrDefault();
+        // Hours-only entries have no end time of their own to carry on from.
+        return entries.Where(e => !e.IsHoursOnly).OrderByDescending(e => e.EndTime).ThenByDescending(e => e.Id).FirstOrDefault();
+    }
+
+    /// <summary>Most hours one hours-only entry can hold: a whole day.</summary>
+    public const double MaxLoggedHours = 24;
+
+    /// <summary>
+    /// Logs time as a number of hours with no start or end ("2 h sick today"). It counts toward the
+    /// day and week like any other entry.
+    /// </summary>
+    public async Task<TimeEntry> AddHoursAsync(DateOnly date, double hours, TimeEntryKind kind = TimeEntryKind.Work)
+    {
+        TimeEntry entry = new()
+        {
+            Date = date,
+            Kind = RequireKnownKind(kind),
+            LoggedHours = RequireLoggableHours(hours),
+            StartTime = TimeOnly.MinValue,
+            EndTime = TimeOnly.MinValue
+        };
+        _db.TimeEntries.Add(entry);
+        await _db.SaveChangesAsync();
+        return entry;
+    }
+
+    /// <summary>Corrects the hours and, when one is given, the kind of an hours-only entry.</summary>
+    public async Task UpdateHoursAsync(int id, double hours, TimeEntryKind? kind = null)
+    {
+        TimeEntry entry = await _db.TimeEntries.FindAsync(id) ?? throw new DomainRuleException("Time entry not found.");
+        if (!entry.IsHoursOnly)
+        {
+            throw new DomainRuleException("This entry has start and end times; correct those instead.");
+        }
+
+        entry.LoggedHours = RequireLoggableHours(hours);
+        if (kind is TimeEntryKind newKind)
+        {
+            entry.Kind = RequireKnownKind(newKind);
+        }
+
+        await _db.SaveChangesAsync();
+    }
+
+    private static double RequireLoggableHours(double hours)
+    {
+        if (!HoursRules.IsValidSize(hours) || hours > MaxLoggedHours)
+        {
+            throw new DomainRuleException($"Hours are {HoursRules.StepProblem}, and at most {MaxLoggedHours}.");
+        }
+
+        return hours;
     }
 
     /// <summary>Corrects an entry's times and, when one is given, its kind; without a kind it keeps the one it has.</summary>
     public async Task UpdateEntryAsync(int id, TimeOnly start, TimeOnly? end, TimeEntryKind? kind = null)
     {
         TimeEntry entry = await _db.TimeEntries.FindAsync(id) ?? throw new DomainRuleException("Time entry not found.");
+        if (entry.IsHoursOnly)
+        {
+            throw new DomainRuleException("This entry is logged as hours; change the hours instead.");
+        }
+
         if (kind is TimeEntryKind newKind)
         {
             entry.Kind = RequireKnownKind(newKind);
@@ -205,6 +261,11 @@ public class TimeLogService
     /// </summary>
     private double DurationHours(TimeEntry entry)
     {
+        if (entry.LoggedHours is double logged)
+        {
+            return logged;
+        }
+
         if (entry.EndTime is TimeOnly end)
         {
             return (end - entry.StartTime).TotalHours;

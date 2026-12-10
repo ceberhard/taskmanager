@@ -181,6 +181,16 @@ public class ActionsModel : ActionPageModel
 
     public Task<IActionResult> OnPostTimeReopenAsync(int id) => RunAsync(() => _timeLog.ReopenEntryAsync(id));
 
+    public Task<IActionResult> OnPostHoursAddAsync(DateOnly date, double hours, TimeEntryKind? kind)
+    {
+        return RunAsync(() => _timeLog.AddHoursAsync(date, hours, kind ?? TimeEntryKind.Work));
+    }
+
+    public Task<IActionResult> OnPostHoursUpdateAsync(int id, double hours, TimeEntryKind? kind)
+    {
+        return RunAsync(() => _timeLog.UpdateHoursAsync(id, hours, kind));
+    }
+
     private Task<IActionResult> RunAsync(Func<Task> action)
     {
         return RunAsync(async () =>
