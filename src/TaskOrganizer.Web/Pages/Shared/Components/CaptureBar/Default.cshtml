@@ -6,7 +6,7 @@
     string selectedPriority = draft?.Priority ?? TaskPriority.Medium.ToString();
 }
 
-<div class="capture-bar border-bottom bg-light py-2 mb-3" id="capture-bar"
+<div class="capture-bar border-bottom app-bar py-2 mb-3" id="capture-bar"
      data-time-refresh-seconds="@(Model.Clock.RunningEntry is null ? 0 : Model.TimeRefreshSeconds)">
     <div class="container d-flex flex-wrap gap-2 align-items-center">
         <form method="post" asp-page="/Actions" asp-page-handler="Add" class="d-flex flex-wrap gap-2 flex-grow-1 align-items-center">

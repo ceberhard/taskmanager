@@ -18,7 +18,7 @@
     <div class="col-lg-8">
         @foreach (DayLog day in week.Days)
         {
-            <section class="border-bottom py-2 @(day.Date == Model.Today ? "bg-light" : "")">
+            <section class="border-bottom py-2 @(day.Date == Model.Today ? "today-row" : "")">
                 <div class="d-flex justify-content-between">
                     <h2 class="h6 mb-1">@day.Date.ToString("dddd d MMM")</h2>
                     <span class="fw-semibold">@Display.Hours(day.TotalHours)</span>

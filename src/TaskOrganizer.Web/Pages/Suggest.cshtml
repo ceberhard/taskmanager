@@ -49,7 +49,7 @@
             <input type="hidden" name="Hours" value="@Display.NumberInput(hours)" />
         }
 
-        <div class="sticky-top bg-white border-bottom py-2 mb-3 d-flex flex-wrap gap-3 align-items-center">
+        <div class="sticky-top sticky-bar border-bottom py-2 mb-3 d-flex flex-wrap gap-3 align-items-center">
             <button type="submit" class="btn btn-primary">Move these into Focus</button>
             <span id="proposal-total" class="@(proposal.IsOverAvailable ? "text-danger fw-semibold" : "")">
                 @Display.Hours(proposal.TotalHours) of @Display.Hours(proposal.HoursAvailable)

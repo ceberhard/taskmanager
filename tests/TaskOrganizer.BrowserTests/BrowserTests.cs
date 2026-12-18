@@ -713,4 +713,70 @@ public class BrowserTests : IClassFixture<BrowserFixture>
         List<WorkTask> saved = await SavedTasksAsync(session);
         Assert.Equal(new[] { TaskLane.Focus, TaskLane.Focus, TaskLane.Backlog }, saved.OrderBy(t => t.Id).Select(t => t.Lane));
     }
+
+    [Fact]
+    public async Task A_chosen_theme_applies_at_once_is_remembered_across_pages_and_dark_themes_switch_bootstrap_to_dark()
+    {
+        // The look is a personal choice; it must survive reloads and the installed app's restarts, and dark themes must darken forms too.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        IPage page = session.Page;
+        await page.GotoAsync("/");
+        ILocator root = page.Locator("html");
+        await Expect(root).ToHaveAttributeAsync("data-theme", "classic");
+
+        await ChooseThemeAsync(page, "terminal");
+        await Expect(root).ToHaveAttributeAsync("data-theme", "terminal");
+        await Expect(root).ToHaveAttributeAsync("data-bs-theme", "dark");
+
+        await page.GotoAsync("/Backlog");
+        await Expect(root).ToHaveAttributeAsync("data-theme", "terminal");
+        await Expect(page.Locator("#theme-picker")).ToHaveValueAsync("terminal");
+        string background = await page.EvaluateAsync<string>("getComputedStyle(document.body).backgroundColor");
+        Assert.Equal("rgb(12, 12, 12)", background);
+
+        await ChooseThemeAsync(page, "retro");
+        await page.ReloadAsync();
+        await Expect(root).ToHaveAttributeAsync("data-theme", "retro");
+        await Expect(root).ToHaveAttributeAsync("data-bs-theme", "light");
+    }
+
+    [Fact]
+    public async Task An_accent_colour_and_compact_rows_apply_on_top_of_any_theme_and_can_be_put_back()
+    {
+        // The accent and density are separate from the theme: changing the theme must keep them, and "Theme default" must hand the colour back.
+        await using AppSession session = await AppSession.StartAsync(_browser.Browser);
+        IPage page = session.Page;
+        await page.GotoAsync("/");
+        ILocator root = page.Locator("html");
+        await page.Locator("#appearance > summary").ClickAsync();
+
+        await page.Locator("#accent-picker").FillAsync("#ff00aa");
+        await page.Locator("#compact-toggle").CheckAsync();
+        await Expect(root).ToHaveAttributeAsync("data-accent", "");
+        await Expect(root).ToHaveAttributeAsync("data-density", "compact");
+
+        await page.Locator("#theme-picker").SelectOptionAsync("nord");
+        await page.ReloadAsync();
+        await Expect(root).ToHaveAttributeAsync("data-theme", "nord");
+        await Expect(root).ToHaveAttributeAsync("data-density", "compact");
+        string primary = await page.EvaluateAsync<string>("getComputedStyle(document.documentElement).getPropertyValue('--bs-primary-rgb').trim()");
+        Assert.Equal("255, 0, 170", primary);
+
+        await page.Locator("#appearance > summary").ClickAsync();
+        await page.Locator("#accent-reset").ClickAsync();
+        await page.Locator("#compact-toggle").UncheckAsync();
+        await Expect(root).Not.ToHaveAttributeAsync("data-accent", "");
+        await Expect(root).Not.ToHaveAttributeAsync("data-density", "compact");
+        Assert.Equal("#88c0d0", await page.Locator("#accent-picker").InputValueAsync());
+    }
+
+    private static async Task ChooseThemeAsync(IPage page, string theme)
+    {
+        if (!await page.Locator("#theme-picker").IsVisibleAsync())
+        {
+            await page.Locator("#appearance > summary").ClickAsync();
+        }
+
+        await page.Locator("#theme-picker").SelectOptionAsync(theme);
+    }
 }

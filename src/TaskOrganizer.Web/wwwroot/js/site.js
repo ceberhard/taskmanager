@@ -91,3 +91,63 @@ document.addEventListener('keydown', function (event) {
         });
     });
 })();
+
+// Appearance panel: theme, accent colour and compact density, remembered in this browser. The page
+// head applies them on every load (window.taskOrganizerAppearance in _Layout); this only saves a
+// change and applies it again.
+(function () {
+    const appearance = window.taskOrganizerAppearance;
+    const panel = document.getElementById('appearance');
+    if (!appearance || !panel) {
+        return;
+    }
+
+    const keys = appearance.keys;
+    const picker = document.getElementById('theme-picker');
+    const accent = document.getElementById('accent-picker');
+    const accentReset = document.getElementById('accent-reset');
+    const compact = document.getElementById('compact-toggle');
+
+    function save(key, value) {
+        try {
+            if (value === null) {
+                localStorage.removeItem(key);
+            } else {
+                localStorage.setItem(key, value);
+            }
+        } catch (e) { }
+        appearance.apply();
+        showAccent();
+    }
+
+    // With no accent chosen, the colour box shows the theme's own main colour as a starting point.
+    function showAccent() {
+        const chosen = appearance.read(keys.accent);
+        if (chosen) {
+            accent.value = chosen;
+            return;
+        }
+        const rgb = getComputedStyle(document.documentElement).getPropertyValue('--bs-primary-rgb').split(',').map(function (part) { return parseInt(part, 10); });
+        if (rgb.length === 3 && rgb.every(function (part) { return !isNaN(part); })) {
+            accent.value = '#' + rgb.map(function (part) { return part.toString(16).padStart(2, '0'); }).join('');
+        }
+    }
+
+    picker.value = appearance.read(keys.theme) || 'classic';
+    compact.checked = appearance.read(keys.density) === 'compact';
+    showAccent();
+
+    picker.addEventListener('change', function () { save(keys.theme, picker.value); });
+    accent.addEventListener('input', function () { save(keys.accent, accent.value); });
+    accentReset.addEventListener('click', function () { save(keys.accent, null); });
+    compact.addEventListener('change', function () { save(keys.density, compact.checked ? 'compact' : null); });
+
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { appearance.apply(); });
+
+    // The panel closes when you click anywhere else, like a menu.
+    document.addEventListener('click', function (event) {
+        if (panel.open && !panel.contains(event.target)) {
+            panel.open = false;
+        }
+    });
+})();

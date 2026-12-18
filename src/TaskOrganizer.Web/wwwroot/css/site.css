@@ -1,4 +1,31 @@
+/* Every colour the app sets itself is a variable here, so a theme (themes.css) can restyle it all.
+   These defaults are the Classic look. */
+:root {
+    --to-nav-bg: #ffffff;
+    --to-bar-bg: #f8f9fa;
+    --to-today-bg: #f8f9fa;
+    --to-in-progress-bg: #dbeafe; --to-in-progress: #1d4ed8;
+    --to-done-bg: #dcfce7; --to-done: #15803d;
+    --to-hold-bg: #f1f3f5; --to-hold-edge: #868e96; --to-hold: #495057;
+    --to-too-many: #e8590c;
+    --to-prio-critical: #b02a37; --to-prio-veryhigh: #d9480f; --to-prio-high: #e0a800; --to-prio-high-text: #212529;
+    --to-prio-medium: #3d6fb4; --to-prio-low: #8a939b;
+    --to-pto-bg: #ede9fe; --to-pto: #6d28d9;
+    --to-holiday-bg: #fef3c7; --to-holiday: #b45309;
+    --to-sick-bg: #fee2e2; --to-sick: #b91c1c;
+    --to-ink: #191919; --to-ink-muted: #666666;
+    --to-chart-1: #257de0; --to-chart-2: #f47230; --to-chart-grid: #e9ecef; --to-chart-base: #adb5bd;
+    --to-lane-inbox: #0d6efd; --to-lane-focus: #198754;
+}
+
 html { font-size: 15px; }
+
+/* Surfaces the layout uses, themed instead of Bootstrap's fixed white and light grey. */
+.app-nav { background: var(--to-nav-bg); }
+.app-bar { background: var(--to-bar-bg); }
+.sticky-bar { background: var(--bs-body-bg); }
+.today-row { background: var(--to-today-bg); }
+.entry-hours-work { background: var(--bs-body-bg); color: var(--bs-body-color); border: 1px solid var(--bs-border-color); }
 
 .quick-title { flex: 1 1 18rem; min-width: 12rem; }
 .hours-input { width: 5.5rem; }
@@ -21,21 +48,21 @@ html { font-size: 15px; }
 }
 
 /* State looks, after the spreadsheet: blue for in progress, green for done for today. */
-.task-row.in-progress { background: #dbeafe; border-left-color: #1d4ed8; }
-.task-row.done-for-today { background: #dcfce7; border-left-color: #15803d; }
-.task-row.on-hold { background: #f1f3f5; border-left-color: #868e96; }
+.task-row.in-progress { background: var(--to-in-progress-bg); border-left-color: var(--to-in-progress); }
+.task-row.done-for-today { background: var(--to-done-bg); border-left-color: var(--to-done); }
+.task-row.on-hold { background: var(--to-hold-bg); border-left-color: var(--to-hold-edge); }
 .state-badge { font-size: .7rem; vertical-align: middle; margin-right: .25rem; white-space: normal; text-align: left; }
-.state-in-progress { background: #1d4ed8; color: #fff; }
-.state-done-for-today { background: #15803d; color: #fff; }
-.state-on-hold { background: #495057; color: #fff; }
-.level-too-many { background: #e8590c; color: #fff; }
+.state-in-progress { background: var(--to-in-progress); color: #fff; }
+.state-done-for-today { background: var(--to-done); color: #fff; }
+.state-on-hold { background: var(--to-hold); color: #fff; }
+.level-too-many { background: var(--to-too-many); color: #fff; }
 
 .prio { display: inline-block; min-width: 5.2rem; text-align: center; font-size: .72rem; font-weight: 600; padding: .1rem .4rem; border-radius: .25rem; color: #fff; }
-.prio-critical { background: #b02a37; }
-.prio-veryhigh { background: #d9480f; }
-.prio-high { background: #e0a800; color: #212529; }
-.prio-medium { background: #3d6fb4; }
-.prio-low { background: #8a939b; }
+.prio-critical { background: var(--to-prio-critical); }
+.prio-veryhigh { background: var(--to-prio-veryhigh); }
+.prio-high { background: var(--to-prio-high); color: var(--to-prio-high-text); }
+.prio-medium { background: var(--to-prio-medium); }
+.prio-low { background: var(--to-prio-low); }
 
 .prio-bar { display: flex; height: .7rem; min-width: 10rem; border-radius: .2rem; overflow: hidden; background: var(--bs-secondary-bg); }
 .prio-bar > span { display: block; }
@@ -49,33 +76,33 @@ details.project-group > summary { cursor: pointer; }
 
 /* Time that is not work stands out, with the same colour on the entry and in the week's breakdown. */
 .time-entry { border-left: .3rem solid transparent; padding-left: .4rem; border-radius: .2rem; }
-.time-entry.kind-pto { background: #ede9fe; border-left-color: #6d28d9; }
-.time-entry.kind-holiday { background: #fef3c7; border-left-color: #b45309; }
-.time-entry.kind-sick { background: #fee2e2; border-left-color: #b91c1c; }
-.kind-badge.kind-pto { background: #6d28d9; color: #fff; }
-.kind-badge.kind-holiday { background: #b45309; color: #fff; }
-.kind-badge.kind-sick { background: #b91c1c; color: #fff; }
+.time-entry.kind-pto { background: var(--to-pto-bg); border-left-color: var(--to-pto); }
+.time-entry.kind-holiday { background: var(--to-holiday-bg); border-left-color: var(--to-holiday); }
+.time-entry.kind-sick { background: var(--to-sick-bg); border-left-color: var(--to-sick); }
+.kind-badge.kind-pto { background: var(--to-pto); color: #fff; }
+.kind-badge.kind-holiday { background: var(--to-holiday); color: #fff; }
+.kind-badge.kind-sick { background: var(--to-sick); color: #fff; }
 .entry-hours { min-width: 3.6rem; text-align: right; font-variant-numeric: tabular-nums; }
 
 /* Report: stat tiles and charts. Series colours from the validated reference palette (slots 1 and 2). */
 .stat-tile { border: 1px solid var(--bs-border-color); border-radius: .4rem; padding: .5rem .7rem; height: 100%; }
-.stat-label { font-size: .75rem; color: #666666; }
-.stat-value { font-size: 1.5rem; font-weight: 600; color: #191919; font-variant-numeric: tabular-nums; }
-.stat-note { font-size: .75rem; color: #666666; }
+.stat-label { font-size: .75rem; color: var(--to-ink-muted); }
+.stat-value { font-size: 1.5rem; font-weight: 600; color: var(--to-ink); font-variant-numeric: tabular-nums; }
+.stat-note { font-size: .75rem; color: var(--to-ink-muted); }
 .report-chart { width: 100%; height: auto; max-height: 260px; display: block; }
-.report-chart .grid { stroke: #e9ecef; stroke-width: 1; }
-.report-chart .baseline { stroke: #adb5bd; stroke-width: 1; }
-.report-chart .reference { stroke: #666666; stroke-width: 1.5; stroke-dasharray: 5 4; }
-.report-chart .axis { font-size: 11px; fill: #666666; }
-.report-chart .value { font-size: 11px; fill: #191919; font-weight: 600; }
+.report-chart .grid { stroke: var(--to-chart-grid); stroke-width: 1; }
+.report-chart .baseline { stroke: var(--to-chart-base); stroke-width: 1; }
+.report-chart .reference { stroke: var(--to-ink-muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.report-chart .axis { font-size: 11px; fill: var(--to-ink-muted); }
+.report-chart .value { font-size: 11px; fill: var(--to-ink); font-weight: 600; }
 .report-chart .hit { fill: transparent; }
-.report-chart .bar path { fill: #257de0; }
-.report-chart .series-completed path { fill: #f47230; }
+.report-chart .bar path { fill: var(--to-chart-1); }
+.report-chart .series-completed path { fill: var(--to-chart-2); }
 .report-chart .bar:hover path { opacity: .8; }
-.report-chart .bar.selected path { stroke: #191919; stroke-width: 1.5; }
-.chart-legend { display: flex; gap: 1rem; color: #666666; }
-.chart-legend .swatch { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; vertical-align: -1px; background: #257de0; }
-.chart-legend .swatch.series-completed { background: #f47230; }
+.report-chart .bar.selected path { stroke: var(--to-ink); stroke-width: 1.5; }
+.chart-legend { display: flex; gap: 1rem; color: var(--to-ink-muted); }
+.chart-legend .swatch { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; vertical-align: -1px; background: var(--to-chart-1); }
+.chart-legend .swatch.series-completed { background: var(--to-chart-2); }
 .time-entry.hours-only .hours-only-note { min-width: 7.5rem; }
 
 /* While a button's post is on its way, show it and keep further clicks from being lost in the reload. */
@@ -83,6 +110,6 @@ body.submitting { cursor: progress; }
 body.submitting main button, body.submitting .capture-bar button { pointer-events: none; opacity: .65; }
 
 /* Lanes: the lane label on each row, and On deck folded away with its count showing. */
-.lane-label.lane-inbox { color: #0d6efd; }
-.lane-label.lane-focus { color: #198754; font-weight: 600; }
+.lane-label.lane-inbox { color: var(--to-lane-inbox); }
+.lane-label.lane-focus { color: var(--to-lane-focus); font-weight: 600; }
 #on-deck > summary { cursor: pointer; }

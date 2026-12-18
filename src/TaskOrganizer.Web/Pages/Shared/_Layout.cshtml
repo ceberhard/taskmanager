@@ -9,10 +9,72 @@
     <link rel="icon" type="image/png" sizes="192x192" href="~/icons/icon-192.png" />
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/themes.css" asp-append-version="true" />
+    @*
+        Applies the chosen theme, accent colour and density before the page paints, so it never flashes
+        the default look first. site.js calls the same apply() when a choice changes.
+    *@
+    <script>
+        (function () {
+            var themes = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Themes.All.ToDictionary(t => t.Id, t => new { dark = t.IsDark, bar = t.BarColor })));
+            var keys = { theme: 'taskorganizer-theme', accent: 'taskorganizer-accent', density: 'taskorganizer-density' };
+
+            function read(key) {
+                try { return localStorage.getItem(key); } catch (e) { return null; }
+            }
+
+            function resolve(id) {
+                if (id === '@Themes.SystemId') {
+                    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'fluent-dark' : 'fluent';
+                }
+                return themes[id] ? id : '@Themes.DefaultId';
+            }
+
+            function rgbOf(hex) {
+                var match = /^#([0-9a-f]{6})$/i.exec(hex || '');
+                if (!match) { return null; }
+                var value = parseInt(match[1], 16);
+                return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+            }
+
+            function apply() {
+                var root = document.documentElement;
+                var id = resolve(read(keys.theme) || '@Themes.DefaultId');
+                root.setAttribute('data-theme', id);
+                root.setAttribute('data-bs-theme', themes[id].dark ? 'dark' : 'light');
+
+                // A chosen accent replaces the theme's main colour; text on it is black or white, whichever reads.
+                var accent = read(keys.accent);
+                var rgb = rgbOf(accent);
+                if (rgb) {
+                    var luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+                    root.setAttribute('data-accent', '');
+                    root.style.setProperty('--to-accent', accent);
+                    root.style.setProperty('--to-accent-rgb', rgb.join(', '));
+                    root.style.setProperty('--to-accent-contrast', luminance > 0.6 ? '#000000' : '#ffffff');
+                } else {
+                    root.removeAttribute('data-accent');
+                    ['--to-accent', '--to-accent-rgb', '--to-accent-contrast'].forEach(function (name) { root.style.removeProperty(name); });
+                }
+
+                if (read(keys.density) === 'compact') {
+                    root.setAttribute('data-density', 'compact');
+                } else {
+                    root.removeAttribute('data-density');
+                }
+
+                var bar = document.querySelector('meta[name="theme-color"]');
+                if (bar) { bar.setAttribute('content', rgb ? accent : themes[id].bar); }
+            }
+
+            window.taskOrganizerAppearance = { keys: keys, read: read, apply: apply };
+            apply();
+        })();
+    </script>
 </head>
 <body>
     <header>
-        <nav class="navbar navbar-expand navbar-light bg-white border-bottom">
+        <nav class="navbar navbar-expand app-nav border-bottom">
             <div class="container">
                 <a class="navbar-brand" asp-page="/Index">Task Organizer</a>
                 <ul class="navbar-nav flex-grow-1">
@@ -22,6 +84,37 @@
                     <li class="nav-item"><a class="nav-link" asp-page="/Report">Report</a></li>
                     <li class="nav-item"><a class="nav-link" asp-page="/Settings">Settings</a></li>
                 </ul>
+                <details class="appearance ms-2" id="appearance">
+                    <summary class="btn btn-sm btn-outline-secondary" title="Theme, accent colour and density">Appearance</summary>
+                    <div class="appearance-panel border shadow p-3">
+                        <label class="form-label small fw-semibold mb-1" for="theme-picker">Theme</label>
+                        <select id="theme-picker" class="form-select form-select-sm mb-3">
+                            @foreach (IGrouping<string, AppTheme> group in Themes.All.GroupBy(t => t.Group))
+                            {
+                                <optgroup label="@group.Key">
+                                    @foreach (AppTheme theme in group)
+                                    {
+                                        <option value="@theme.Id">@theme.Name</option>
+                                    }
+                                    @if (group.Key == Themes.Everyday)
+                                    {
+                                        <option value="@Themes.SystemId">Match Windows (Fluent)</option>
+                                    }
+                                </optgroup>
+                            }
+                        </select>
+                        <label class="form-label small fw-semibold mb-1" for="accent-picker">Accent colour</label>
+                        <div class="d-flex gap-2 align-items-center mb-3">
+                            <input type="color" id="accent-picker" class="form-control form-control-sm form-control-color" title="Main colour for buttons, links and headings" />
+                            <button type="button" id="accent-reset" class="btn btn-sm btn-outline-secondary">Theme default</button>
+                        </div>
+                        <div class="form-check">
+                            <input type="checkbox" id="compact-toggle" class="form-check-input" />
+                            <label class="form-check-label small" for="compact-toggle">Compact: fit more tasks on screen</label>
+                        </div>
+                        <p class="small text-body-secondary mb-0 mt-2">Remembered by this browser.</p>
+                    </div>
+                </details>
             </div>
         </nav>
         @await Component.InvokeAsync("CaptureBar", new { focusQuickAdd = ViewData["FocusQuickAdd"] as bool? ?? false })

@@ -8,7 +8,7 @@
         <input type="number" name="hours" value="@Display.NumberInput(entry.LoggedHours)" min="0.25" max="24" step="0.25" class="form-control form-control-sm hours-input" required aria-label="Hours" />
         <span class="small text-muted hours-only-note">hours, no times</span>
         <partial name="_TimeEntryKindSelect" model="entry.Kind" />
-        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "text-bg-light border" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
+        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "entry-hours-work" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
         @if (entry.Kind != TimeEntryKind.Work)
         {
             <span class="badge kind-badge @Display.KindCss(entry.Kind)">@Display.Kind(entry.Kind)</span>
@@ -26,7 +26,7 @@
         <span>to</span>
         <input type="time" name="end" value="@Display.TimeInput(entry.EndTime)" class="form-control form-control-sm time-input" aria-label="End" />
         <partial name="_TimeEntryKindSelect" model="entry.Kind" />
-        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "text-bg-light border" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
+        <span class="badge entry-hours @(entry.Kind == TimeEntryKind.Work ? "entry-hours-work" : "kind-badge " + Display.KindCss(entry.Kind))" title="Hours this entry adds to the day">@Display.Hours(Model.Day.EntryHours.GetValueOrDefault(entry.Id))</span>
         @if (entry.Kind != TimeEntryKind.Work)
         {
             <span class="badge kind-badge @Display.KindCss(entry.Kind)">@Display.Kind(entry.Kind)</span>
